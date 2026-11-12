@@ -14,6 +14,7 @@ import { commandsRouter } from "./routes/commands.js";
 import { streamRouter } from "./routes/stream.js";
 import { docsRouter } from "./routes/docs.js";
 import { reportsRouter } from "./routes/reports.js";
+import { analyzersRouter } from "./routes/analyzers.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -60,6 +61,7 @@ function main(): void {
   app.use("/api/stream", streamRouter);
   app.use("/api/docs", docsRouter);
   app.use("/api/reports", reportsRouter);
+  app.use("/api/analyzers", analyzersRouter);
 
   // Serve the built client if present (server/src → ../../client/dist).
   const clientDist = join(__dirname, "..", "..", "client", "dist");

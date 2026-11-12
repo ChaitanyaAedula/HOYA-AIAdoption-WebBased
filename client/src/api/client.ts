@@ -249,9 +249,28 @@ export const api = {
   runReport: (reportId: string) =>
     postJson<{ runId: string; startedAt: string }, { reportId: string }>("/reports/run", { reportId }),
   reportFileUrl: (name: string) => `${BASE}/reports/files/${encodeURIComponent(name)}`,
+
+  // Analyzers (PowerShell scripts)
+  analyzers: () =>
+    getJson<{
+      scriptsDir: string;
+      analyzers: AnalyzerInfo[];
+      files: Array<{ name: string; size: number; mtime: string }>;
+    }>("/analyzers"),
+  runAnalyzer: (analyzerId: string) =>
+    postJson<{ runId: string; startedAt: string }, { analyzerId: string }>("/analyzers/run", { analyzerId }),
+  analyzerFileUrl: (name: string) => `${BASE}/analyzers/files/${encodeURIComponent(name)}`,
 };
 
 export interface ReportInfo {
+  id: string;
+  label: string;
+  description: string;
+  script: string;
+  available: boolean;
+}
+
+export interface AnalyzerInfo {
   id: string;
   label: string;
   description: string;

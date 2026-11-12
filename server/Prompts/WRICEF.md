@@ -561,29 +561,43 @@ If any Constitution Risks were flagged, append a second plain text line:
 
 ---
 
-### Output 2 — Complexity Summary (Excel-pasteable TSV)
+### Output 2 — Complexity Summary (Markdown Table)
 
-Immediately after Output 1 (the main object table, WRICEF summary line, and any Constitution Risk line), produce a second TSV block titled **Complexity Summary**.
+Immediately after Output 1 (the main object table, WRICEF summary line, and any Constitution Risk line), produce a second table titled **Complexity Summary**.
 
-This table groups all objects by complexity tier and totals their counts across **all** WRICEF types. The complexity tiers are **columns** (header row); the counts are the single **data row** below them.
+This table cross-tabulates **WRICEF Type** (rows) against **complexity tier** (columns), with each cell holding the count of objects (sum of Qty) for that type/complexity combination, plus a Total column and a Total row.
 
-Output exactly two rows — one header row and one count row — tab-separated, no pipe characters, no markdown table syntax:
+Output using standard markdown table syntax (pipe characters and a `---` header separator row) — unlike Output 1, which is TSV:
 
 ```
-VS	S	M	C	VC	Total
-<VS count>	<S count>	<M count>	<C count>	<VC count>	<grand total>
+| WRICEF Type | 1. Very Simple | 2. Simple | 3. Medium | 4. Complex | 5. Very Complex | Total |
+|---|---|---|---|---|---|---|
+| Business Document | <count> | <count> | <count> | <count> | <count> | <row total> |
+| Data Entity | <count> | <count> | <count> | <count> | <count> | <row total> |
+| Extension | <count> | <count> | <count> | <count> | <count> | <row total> |
+| Integration | <count> | <count> | <count> | <count> | <count> | <row total> |
+| Operational Report | <count> | <count> | <count> | <count> | <count> | <row total> |
+| Workflow | <count> | <count> | <count> | <count> | <count> | <row total> |
+| **Total** | <col total> | <col total> | <col total> | <col total> | <col total> | <grand total> |
 ```
-
-Where each count is the **sum of all Qty values** across every row in Output 1 that carries that complexity tier, regardless of WRICEF type or sub-type.
 
 **Rules:**
-- Always output columns in the fixed order: VS → S → M → C → VC → Total.
-- If a complexity tier has zero objects, still include the column with value 0 — do not omit any tier.
-- The Total column must equal VS + S + M + C + VC, and must also equal the Total in the WRICEF summary line from Output 1.
-- Exactly two rows: header row then count row. No blank lines. No leading or trailing pipes.
+- Always list WRICEF types in this fixed row order: Business Document, Data Entity, Extension, Integration, Operational Report, Workflow — followed by a bold **Total** row.
+- Always output complexity columns in this fixed order: 1. Very Simple → 2. Simple → 3. Medium → 4. Complex → 5. Very Complex → Total, mapping respectively to the VS / S / M / C / VC complexity tiers used in Output 1.
+- Each cell is the sum of Qty values from Output 1 for that WRICEF type at that complexity tier. Roll up all `Extension (...)` sub-type rows (e.g. `Extension (New Form)`, `Extension (Form Extension)`, `Extension (Business Logic)`) into the single `Extension` row.
+- If a type/complexity combination has zero objects, still show `0` — do not omit any cell.
+- Each type row's Total cell must equal the sum of its five complexity cells, and must also equal that type's count in the WRICEF summary line from Output 1.
+- The **Total** row must equal the column sums of all type rows above it, and its Total cell must equal the grand Total in the WRICEF summary line from Output 1.
 
 **Example of correct Output 2 (copy–paste ready):**
 ```
-VS	S	M	C	VC	Total
-0	3	5	2	1	11
+| WRICEF Type | 1. Very Simple | 2. Simple | 3. Medium | 4. Complex | 5. Very Complex | Total |
+|---|---|---|---|---|---|---|
+| Business Document | 0 | 0 | 0 | 0 | 0 | 0 |
+| Data Entity | 0 | 0 | 0 | 0 | 0 | 0 |
+| Extension | 0 | 0 | 1 | 1 | 0 | 2 |
+| Integration | 0 | 0 | 0 | 0 | 0 | 0 |
+| Operational Report | 0 | 0 | 0 | 0 | 0 | 0 |
+| Workflow | 0 | 0 | 1 | 0 | 0 | 1 |
+| **Total** | 0 | 0 | 2 | 1 | 0 | 3 |
 ```

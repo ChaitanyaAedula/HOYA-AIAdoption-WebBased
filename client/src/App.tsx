@@ -6,6 +6,7 @@ import { ProjectHome } from "./pages/ProjectHome";
 import { FeatureWorkspace } from "./pages/FeatureWorkspace";
 import { LLMSetup } from "./pages/LLMSetup";
 import { Reports } from "./pages/Reports";
+import { Analyzers } from "./pages/Analyzers";
 
 export function App() {
   return (
@@ -17,6 +18,7 @@ export function App() {
             <Route path="/project/:projectName" element={<ProjectHome />} />
             <Route path="/project/:projectName/:featureName" element={<FeatureWorkspace />} />
             <Route path="/settings/llm" element={<LLMSetup />} />
+            <Route path="/analyzers" element={<Analyzers />} />
             <Route path="/reports" element={<Reports />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
