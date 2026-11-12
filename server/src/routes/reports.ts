@@ -1,0 +1,107 @@
+import { Router } from "express";
+import { promises as fs } from "node:fs";
+import { join } from "node:path";
+
+import { APP_ROOT, isFile, safeJoin } from "../lib/app-paths.js";
+import { startScriptRun } from "../lib/executor/script-executor.js";
+
+export const reportsRouter = Router();
+
+// Drop the ADO PowerShell scripts here. They write their output to ./Reports.
+const SCRIPTS_DIR = join(APP_ROOT, "tools", "ado-reports");
+const REPORTS_DIR = join(SCRIPTS_DIR, "Reports");
+
+interface ReportDef {
+  id: string;
+  label: string;
+  description: string;
+  script: string;
+}
+
+// To add a report: add an entry here and put its script in tools/ado-reports.
+const REPORTS: ReportDef[] = [
+  {
+    id: "sit",
+    label: "SIT Test Report",
+    description: "Track overall, area-wise and end-to-end test progress in an Excel report.",
+    script: "SIT-Test-Report.ps1",
+  },
+  {
+    id: "deployment-notes",
+    label: "Deployment Notes",
+    description: "Review planned changes and check-in authors in Excel, with deployment notes in Word.",
+    script: "Auto-Deployment-Note.ps1",
+  },
+  {
+    id: "release-notes",
+    label: "Release Notes",
+    description: "Review pipeline runs and linked changes in Excel, with release notes in Word.",
+    script: "Auto-Release-Note.ps1",
+  },
+  {
+    id: "car-report-helper",
+    label: "CAR Report Helper",
+    description: "Find object authors, projects, PBI owners, area paths and FUT waves in Excel.",
+    script: "CAR-Report-Helper.ps1",
+  },
+];
+
+// Reports write .xlsx; Auto-Release-Note.ps1 also writes <Pipeline>_RelNotes_<timestamp>.docx.
+const REPORT_FILE_RE = /^[\w .()-]+\.(xlsx|docx)$/;
+
+reportsRouter.get("/", async (_req, res) => {
+  const reports = REPORTS.map(({ id, label, description, script }) => ({
+    id,
+    label,
+    description,
+    script,
+    available: isFile(join(SCRIPTS_DIR, script)),
+  }));
+
+  let files: Array<{ name: string; size: number; mtime: string }> = [];
+  try {
+    const names = (await fs.readdir(REPORTS_DIR)).filter((n) => REPORT_FILE_RE.test(n) && !n.endsWith(".tmp.xlsx"));
+    files = await Promise.all(
+      names.map(async (name) => {
+        const st = await fs.stat(join(REPORTS_DIR, name));
+        return { name, size: st.size, mtime: st.mtime.toISOString() };
+      }),
+    );
+    files.sort((a, b) => b.mtime.localeCompare(a.mtime));
+  } catch { /* no Reports folder yet */ }
+
+  res.json({ scriptsDir: SCRIPTS_DIR, reports, files });
+});
+
+reportsRouter.post("/run", (req, res) => {
+  const def = REPORTS.find((r) => r.id === (req.body as { reportId?: string })?.reportId);
+  if (!def) {
+    res.status(400).json({ error: "Unknown report." });
+    return;
+  }
+  const scriptPath = join(SCRIPTS_DIR, def.script);
+  if (!isFile(scriptPath)) {
+    res.status(404).json({ error: `Script not found: ${scriptPath}` });
+    return;
+  }
+  const run = startScriptRun({ scriptPath, cwd: SCRIPTS_DIR });
+  res.json({ runId: run.runId, startedAt: run.startedAt });
+});
+
+reportsRouter.get("/files/:name", (req, res) => {
+  const name = req.params.name;
+  if (!REPORT_FILE_RE.test(name)) {
+    res.status(400).json({ error: "Invalid file name." });
+    return;
+  }
+  try {
+    const abs = safeJoin(REPORTS_DIR, name);
+    if (!isFile(abs)) {
+      res.status(404).json({ error: "File not found." });
+      return;
+    }
+    res.download(abs, name);
+  } catch (err) {
+    res.status(400).json({ error: String(err) });
+  }
+});

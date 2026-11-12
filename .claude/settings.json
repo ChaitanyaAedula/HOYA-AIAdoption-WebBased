@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(find \"C:/Users/s.a.prakash.patil/source/repos/aifirstdeliveryconsolidated/AIFirstDeliveryApp\" -type f -not -path '*/node_modules/*' -not -path '*/.git/*' -not -path '*/bin/*' -not -path '*/obj/*' 2>/dev/null | head -200)",
+      "Read(//c/Users/s.a.prakash.patil/source/repos/aifirstdeliveryconsolidated/AIFirstDeliveryApp/**)",
+      "Bash(cd \"c:/Users/s.a.prakash.patil/source/repos/aifirstdeliveryconsolidated\"; echo \"=== Repo root top-level ===\"; ls -1 2>/dev/null; echo \"\"; echo \"=== agents.yaml \\(first 60 lines\\) ===\"; head -60 agents.yaml 2>/dev/null; echo \"\"; echo \"=== agents/ folders ===\"; ls -1 agents 2>/dev/null; echo \"\"; echo \"=== Example: d365-ce commands ===\"; ls -1 agents/d365-ce/.claude/commands 2>/dev/null | head -30; echo \"\"; echo \"=== d365-ce constitution ===\"; ls -1 agents/d365-ce/constitution 2>/dev/null)",
+      "Read(//c/Users/s.a.prakash.patil/source/repos/aifirstdeliveryconsolidated/**)",
+      "Bash(node -c launcher.js)",
+      "Bash(node -e \"const p=require\\('./package.json'\\); console.log\\('name:',p.name\\); console.log\\('private:',p.private\\); console.log\\('engines:',JSON.stringify\\(p.engines\\)\\); console.log\\('deps:',p.dependencies?'HAS DEPS':'none'\\); console.log\\('scripts:'\\); console.log\\(JSON.stringify\\(p.scripts,null,2\\)\\);\")",
+      "Bash(cd /c/Users/s.a.prakash.patil/source/repos/AILite/server && find src -type f -name '*.ts' | sort && echo \"---config---\" && ls package.json tsconfig.json)",
+      "Read(//c/c/Users/s.a.prakash.patil/source/repos/AILite/server/**)",
+      "Bash(PORT=8080 node --import tsx/esm src/index.ts)",
+      "Bash(PORT=8099 PROJECTS_ROOT=\"c:/Users/s.a.prakash.patil/source/repos/AILite/projects\" node --import tsx/esm src/index.ts)",
+      "Bash(cd \"c:/Users/s.a.prakash.patil/source/repos/AILite\")",
+      "Bash(node launcher.js)",
+      "Read(//c/Users/s.a.prakash.patil/.claude/projects/c--Users-s-a-prakash-patil-source-repos-AILite/**)",
+      "Bash(PORT=8080 PROJECTS_ROOT=\"c:/Users/s.a.prakash.patil/source/repos/AILite/projects\" node --import tsx/esm src/index.ts)",
+      "Bash(npm run *)"
+    ],
+    "additionalDirectories": [
+      "C:\\Users\\s.a.prakash.patil\\.claude\\projects\\c--Users-s-a-prakash-patil-source-repos-AILite"
+    ]
+  }
+}

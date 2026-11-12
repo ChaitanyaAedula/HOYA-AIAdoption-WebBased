@@ -1,0 +1,24 @@
+{
+  "name": "ai-first-delivery-copilot-bridge",
+  "displayName": "AI First Delivery — Copilot Bridge",
+  "description": "Exposes GitHub Copilot as a local OpenAI-compatible HTTP API (port 3131) for the AI First Delivery pipeline. Zero npm dependencies.",
+  "version": "0.1.0",
+  "publisher": "ai-first-delivery",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Other"],
+  "extensionDependencies": ["github.copilot-chat"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "ai-first.showBridgeStatus",
+        "title": "AI First: Show Copilot Bridge Status"
+      },
+      {
+        "command": "ai-first.restartBridge",
+        "title": "AI First: Restart Copilot Bridge"
+      }
+    ]
+  }
+}
