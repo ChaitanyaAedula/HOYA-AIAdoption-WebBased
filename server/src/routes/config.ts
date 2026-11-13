@@ -1,8 +1,9 @@
 import { Router } from "express";
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import fetch from "node-fetch";
 
-import { projectsRoot } from "../lib/app-paths.js";
+import { APP_ROOT, projectsRoot } from "../lib/app-paths.js";
 import { loadWorkspaceEnv, saveWorkspaceEnv } from "../lib/workspace-env.js";
 
 export const configRouter = Router();
@@ -29,6 +30,30 @@ const CONFIG_KEYS = [
 function wsRoot(res: import("express").Response): string {
   return projectsRoot(res.locals.projectsRoot as string | undefined);
 }
+
+// Pulls a `$Name = "value"` / `$Name = 'value'` assignment out of a PowerShell script's source.
+// These connection details (ADO org/project, SharePoint site/library) are hardcoded script
+// parameters/variables rather than workspace settings, so this just reads them back for display.
+function extractPs1Value(filePath: string, varName: string): string | undefined {
+  try {
+    const text = readFileSync(filePath, "utf-8");
+    const m = new RegExp(`\\$${varName}\\s*=\\s*['"]([^'"]*)['"]`).exec(text);
+    return m?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+configRouter.get("/connections", (_req, res) => {
+  const adoConfigPath = join(APP_ROOT, "tools", "ado-reports", "ado-config.ps1");
+  const deploymentNotePath = join(APP_ROOT, "tools", "ado-reports", "Auto-Deployment-Note.ps1");
+  res.json({
+    adoOrganization: extractPs1Value(adoConfigPath, "Organization"),
+    adoProject: extractPs1Value(adoConfigPath, "Project"),
+    sharePointSiteUrl: extractPs1Value(deploymentNotePath, "SiteUrl"),
+    changesetLibraryName: extractPs1Value(deploymentNotePath, "ListName"),
+  });
+});
 
 configRouter.get("/", (_req, res) => {
   const root = wsRoot(res);

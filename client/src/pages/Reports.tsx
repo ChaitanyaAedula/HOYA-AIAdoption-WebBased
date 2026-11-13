@@ -86,7 +86,7 @@ export function Reports() {
     <div className="page fade-in">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Reports</h1>
+          <h1 className="page-title">Reports [Automation]</h1>
           <p className="page-subtitle">Pull data from Azure DevOps and export it to Excel and Word.</p>
         </div>
       </div>
@@ -95,7 +95,8 @@ export function Reports() {
 
       <div className="alert alert--info">
         Uses your Azure sign-in (<code>Connect-AzAccount</code>). If no session exists, a sign-in window opens on this
-        machine the first time a report runs. Release Notes also opens a pipeline selection window on this machine.
+        machine the first time a report runs. Release Notes also opens a pipeline selection window on this machine,
+        and Test Report opens a window to pick a test plan from Azure DevOps (required) on this machine.
       </div>
 
       <div className="cards-grid">
@@ -125,25 +126,27 @@ export function Reports() {
         ))}
       </div>
 
-      <StreamOutput lines={lines} />
+      <div className="analyzer-output-row">
+        <StreamOutput lines={lines} />
 
-      <div className="card">
-        <h2 className="section-title">Generated reports</h2>
-        {files.length === 0 ? (
-          <p className="hint">No reports generated yet.</p>
-        ) : (
-          <div className="artifact-list">
-            {files.map((f) => (
-              <div key={f.name} className="artifact-row">
-                <span className="artifact-name">{f.name}</span>
-                <span className="file-size">{new Date(f.mtime).toLocaleString()}</span>
-                <a className="btn btn-ghost btn-sm" href={api.reportFileUrl(f.name)} download>
-                  Download
-                </a>
-              </div>
-            ))}
-          </div>
-        )}
+        <div className="card">
+          <h2 className="section-title">Generated reports</h2>
+          {files.length === 0 ? (
+            <p className="hint">No reports generated yet.</p>
+          ) : (
+            <div className="artifact-list">
+              {files.map((f) => (
+                <div key={f.name} className="artifact-row">
+                  <span className="artifact-name">{f.name}</span>
+                  <span className="file-size">{new Date(f.mtime).toLocaleString()}</span>
+                  <a className="btn btn-ghost btn-sm" href={api.reportFileUrl(f.name)} download>
+                    Download
+                  </a>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

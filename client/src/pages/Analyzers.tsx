@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type AnalyzerInfo } from "../api/client";
+import { api, type AnalyzerInfo, type AnalyzerGenerationEntry } from "../api/client";
 import { StreamOutput, type StreamLine } from "../components/StreamOutput";
 
 interface AnalyzerFile {
@@ -17,6 +17,7 @@ export function Analyzers() {
   const [lines, setLines] = useState<StreamLine[]>([]);
   const [runningId, setRunningId] = useState<string | null>(null); // which analyzer is running
   const [runId, setRunId] = useState<string | null>(null);
+  const [generations, setGenerations] = useState<AnalyzerGenerationEntry[]>([]);
   const esRef = useRef<EventSource | null>(null);
 
   function load() {
@@ -30,8 +31,16 @@ export function Analyzers() {
       .catch((e) => setError(String(e)));
   }
 
+  function loadGenerations() {
+    api
+      .analyzerGenerations()
+      .then((r) => setGenerations(r.entries))
+      .catch(() => {});
+  }
+
   useEffect(() => {
     load();
+    loadGenerations();
     return () => esRef.current?.close();
   }, []);
 
@@ -59,6 +68,9 @@ export function Analyzers() {
       esRef.current = null;
       setRunningId(null);
       load(); // pick up any newly written analysis file
+      // The server appends to the generations log asynchronously right as the run closes, so a
+      // short delay avoids a race where this refresh beats that write to disk.
+      setTimeout(loadGenerations, 500);
     }
 
     es.onmessage = (e) => {
@@ -86,7 +98,7 @@ export function Analyzers() {
     <div className="page fade-in">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Analyzers</h1>
+          <h1 className="page-title">Analyzers [Automation + AI]</h1>
           <p className="page-subtitle">Run AI-assisted analysis against Azure DevOps work items.</p>
         </div>
       </div>
@@ -126,26 +138,77 @@ export function Analyzers() {
         ))}
       </div>
 
-      <StreamOutput lines={lines} />
+      <div className="analyzer-output-row">
+        <StreamOutput lines={lines} />
+
+        <div className="card">
+          <h2 className="section-title">Generated analyses</h2>
+          {files.length === 0 ? (
+            <p className="hint">No analyses generated yet.</p>
+          ) : (
+            <div className="artifact-list">
+              {files.map((f) => (
+                <div key={f.name} className="artifact-row">
+                  <span className="artifact-name">{f.name}</span>
+                  <span className="file-size">{new Date(f.mtime).toLocaleString()}</span>
+                  <a className="btn btn-ghost btn-sm" href={api.analyzerFileUrl(f.name)} download>
+                    Download
+                  </a>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
 
       <div className="card">
-        <h2 className="section-title">Generated analyses</h2>
-        {files.length === 0 ? (
-          <p className="hint">No analyses generated yet.</p>
+        <h2 className="section-title">Generations</h2>
+        {generations.length === 0 ? (
+          <p className="hint">No runs recorded yet.</p>
         ) : (
-          <div className="artifact-list">
-            {files.map((f) => (
-              <div key={f.name} className="artifact-row">
-                <span className="artifact-name">{f.name}</span>
-                <span className="file-size">{new Date(f.mtime).toLocaleString()}</span>
-                <a className="btn btn-ghost btn-sm" href={api.analyzerFileUrl(f.name)} download>
-                  Download
-                </a>
-              </div>
-            ))}
+          <div className="table-wrap">
+            <table className="gen-table">
+              <thead>
+                <tr>
+                  <th>Document</th>
+                  <th>Runner / Model</th>
+                  <th className="num">↑ in</th>
+                  <th className="num">↓ out</th>
+                  <th className="num">total</th>
+                  <th>time</th>
+                </tr>
+              </thead>
+              <tbody>
+                {generations
+                  .slice()
+                  .reverse()
+                  .map((g) => (
+                    <tr key={g.id}>
+                      <td>
+                        {g.title}
+                        <span className={`result-tag result-tag--${g.result}`}>{g.result}</span>
+                      </td>
+                      <td className="mono-cell">
+                        {g.runner}
+                        {g.model ? ` · ${g.model}` : ""}
+                      </td>
+                      <td className="num">{g.promptTokens}</td>
+                      <td className="num">{g.completionTokens}</td>
+                      <td className="num strong">{g.totalTokens}</td>
+                      <td>{fmtTime(g.ts)}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>
     </div>
   );
+}
+
+function fmtTime(ts: string): string {
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return ts;
+  return d.toLocaleString();
 }

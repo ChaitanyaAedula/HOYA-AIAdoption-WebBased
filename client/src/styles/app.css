@@ -19,6 +19,45 @@
   --radius: 10px;
 }
 
+.page.status-page { max-width: none; min-height: 0; flex: 1; gap: 8px; }
+.status-page .page-header { align-items: center; flex-shrink: 0; flex-wrap: wrap; gap: 8px; }
+.status-page .page-title { font-size: 20px; }
+.status-page .alert { flex-shrink: 0; margin: 0; }
+.status-page--expanded { position: fixed; inset: 0; z-index: 20; height: 100dvh; padding: 8px; background: var(--bg); overflow: auto; }
+.status-actions, .status-filter-fields, .status-filter-chips { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.status-actions { justify-content: flex-end; }
+.status-run-state { color: var(--muted); font-size: 12px; align-self: center; }
+.card.status-filters { margin: 0; padding: 8px; flex-shrink: 0; }
+.status-filter-fields { justify-content: flex-end; }
+.status-filter-fields > label, .status-value-filter { display: flex; flex-direction: column; gap: 5px; font-size: 12px; min-width: 150px; flex: 1; }
+.status-filter-fields select, .status-filter-fields input:not([type="checkbox"]) { width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); color: var(--text); }
+.status-values-dropdown { position: relative; min-width: 0; }
+.status-values-dropdown summary { padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); cursor: pointer; }
+.status-values-menu { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 5; max-height: min(45dvh, 320px); overflow: auto; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); box-shadow: 0 8px 24px #0006; }
+.status-value-option { display: flex; align-items: flex-start; gap: 8px; padding: 6px; cursor: pointer; overflow-wrap: anywhere; }
+.status-value-option input { flex-shrink: 0; margin-top: 3px; accent-color: var(--accent); }
+.status-value-option:hover { background: var(--panel-2); }
+.status-filter-chips { margin-top: 6px; max-height: 78px; overflow: auto; }
+.status-workbook { display: flex; flex-direction: column; flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
+.status-sheet-caption { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 6px 12px; flex-shrink: 0; }
+.status-sheet-caption h2 { font-size: 15px; margin: 0; }
+.status-sheet-caption span { color: var(--muted); font-size: 12px; }
+.status-grid-scroll { flex: 1; min-height: 0; overflow: auto; background: #fff; color: #17251d; }
+.status-grid { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-family: Calibri, Arial, sans-serif; font-size: 13px; }
+.status-grid th, .status-grid td { padding: 7px 10px; border-right: 1px solid #c8d5cc; border-bottom: 1px solid #c8d5cc; max-width: 340px; min-width: 110px; white-space: pre-wrap; overflow-wrap: anywhere; vertical-align: top; }
+.status-grid thead { position: sticky; top: 0; z-index: 2; }
+.status-grid thead th { background: #217346; color: #fff; text-align: center; vertical-align: middle; font-weight: 600; }
+.status-grid tbody tr:nth-child(even) td { background: #f0f6f1; }
+.status-grid .status-row-number { min-width: 44px; width: 44px; text-align: right; position: sticky; left: 0; background: #e9efeb; color: #42584a; z-index: 1; }
+.status-grid thead .status-row-number { background: #185b37; color: white; }
+.status-grid td.status-cell--issue { background: #fff2cc; color: #795300; }
+.status-grid td.status-cell--delayed { background: #fce4e4; color: #9c2020; }
+.status-grid td.status-cell--on-track { background: #dff0e3; color: #216239; }
+.status-sheet-tabs { display: flex; flex-shrink: 0; overflow-x: auto; background: var(--panel-2); border-top: 1px solid var(--border); }
+.status-sheet-tab { background: none; border: 0; border-right: 1px solid var(--border); border-bottom: 3px solid transparent; padding: 12px 18px; color: var(--muted); cursor: pointer; white-space: nowrap; font: inherit; }
+.status-sheet-tab.active { background: var(--panel); color: var(--text); border-bottom-color: #34a66a; }
+.status-sheet-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+
 * {
   box-sizing: border-box;
 }
@@ -158,6 +197,13 @@ code {
   width: 100%;
   margin: 0 auto;
 }
+
+.app-shell--status { height: 100dvh; min-height: 0; overflow: hidden; }
+.app-shell--status .app-content { min-height: 0; }
+.app-shell--status .topbar { height: 40px; flex-shrink: 0; padding: 0 12px; }
+.sidebar[hidden] { display: none; }
+.sidebar-toggle { margin-right: auto; }
+.app-main.app-main--status { max-width: none; min-height: 0; display: flex; flex-direction: column; padding: 8px; overflow: auto; }
 
 /* ── Health pill ──────────────────────────────────────────────────────────── */
 
@@ -395,10 +441,17 @@ code {
 .form-group:last-child {
   margin-bottom: 0;
 }
+/* Side-by-side form-groups inside a .row are flex siblings, not a stacked list, so the
+   :last-child rule above only zeroes the bottom margin on one of them — that asymmetric
+   margin shifts how each item centers in the row and misaligns the fields vertically. */
+.row > .form-group {
+  margin-bottom: 0;
+}
 .form-label {
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
+  white-space: nowrap;
 }
 
 .input {
@@ -643,6 +696,30 @@ textarea.input {
   }
 }
 
+/* ── Analyzers output row (equal-height generation output + generated analyses) ──── */
+
+.analyzer-output-row {
+  display: grid;
+  grid-template-columns: minmax(360px, 1fr) minmax(420px, 1.25fr);
+  gap: 16px;
+  align-items: stretch;
+}
+@media (max-width: 1100px) {
+  .analyzer-output-row {
+    grid-template-columns: 1fr;
+  }
+}
+.analyzer-output-row .card {
+  display: flex;
+  flex-direction: column;
+}
+.analyzer-output-row .artifact-list {
+  max-height: 220px;
+}
+.analyzer-output-row .terminal-body {
+  height: 220px;
+}
+
 /* ── Upload + file checklist ──────────────────────────────────────────────── */
 
 .upload-zone {
@@ -799,6 +876,8 @@ textarea.input {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
 }
 .artifact-row {
   display: flex;
@@ -826,6 +905,8 @@ textarea.input {
 
 .table-wrap {
   overflow-x: auto;
+  max-height: 320px;
+  overflow-y: auto;
 }
 .gen-table {
   width: 100%;
@@ -841,6 +922,9 @@ textarea.input {
   font-weight: 600;
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  background: var(--panel);
 }
 .gen-table td {
   padding: 9px 10px;

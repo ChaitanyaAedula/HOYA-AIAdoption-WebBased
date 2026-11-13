@@ -11,6 +11,7 @@ const TIMEOUT_MS = 15 * 60 * 1000;
 export interface ScriptRunInput {
   scriptPath: string;
   cwd: string;
+  args?: string[];
 }
 
 /**
@@ -25,7 +26,7 @@ export function startScriptRun(input: ScriptRunInput): RunDescriptor {
   // Match the PowerShell 7 STA session used for interactive Office reports.
   const child = spawn(
     "pwsh.exe",
-    ["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", input.scriptPath],
+    ["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", input.scriptPath, ...(input.args ?? [])],
     { cwd: input.cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: false },
   );
 

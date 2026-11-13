@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 export function Layout() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const isStatusPage = location.pathname === "/status";
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [serverOk, setServerOk] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -30,8 +33,8 @@ export function Layout() {
   }, []);
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
+    <div className={`app-shell${isStatusPage ? " app-shell--status" : ""}`}>
+      <aside id="app-sidebar" className="sidebar" hidden={isStatusPage && sidebarCollapsed}>
         <button className="brand" onClick={() => navigate("/")} aria-label="Home">
           <svg
             className="brand-icon"
@@ -58,6 +61,13 @@ export function Layout() {
             </svg>
             Dashboard
           </NavLink>
+          <NavLink to="/status" className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <path d="M3 9h18M3 15h18M9 3v18" />
+            </svg>
+            Daily Status
+          </NavLink>
           <NavLink to="/analyzers" className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <circle cx="11" cy="11" r="7" />
@@ -76,11 +86,19 @@ export function Layout() {
             Reports
           </NavLink>
           <NavLink to="/settings/llm" className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5z" />
+              <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" />
+              <path d="M5 15l.6 1.7L7.3 17l-1.7.6L5 19.3l-.6-1.7L2.7 17l1.7-.6z" />
+            </svg>
+            LLM Settings
+          </NavLink>
+          <NavLink to="/settings/node" className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <circle cx="12" cy="12" r="3" />
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
             </svg>
-            LLM Settings
+            Settings
           </NavLink>
         </nav>
 
@@ -89,6 +107,20 @@ export function Layout() {
 
       <div className="app-content">
         <header className="topbar">
+          {isStatusPage && (
+            <button
+              className="btn btn-ghost btn-sm sidebar-toggle"
+              onClick={() => setSidebarCollapsed((previous) => !previous)}
+              aria-controls="app-sidebar"
+              aria-expanded={!sidebarCollapsed}
+              aria-label={sidebarCollapsed ? "Show sidebar" : "Collapse sidebar"}
+              title={sidebarCollapsed ? "Show sidebar" : "Collapse sidebar"}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d={sidebarCollapsed ? "m9 6 6 6-6 6" : "m15 6-6 6 6 6"} />
+              </svg>
+            </button>
+          )}
           <span
             className={`health-pill${
               serverOk === null ? "" : serverOk ? " health-pill--ok" : " health-pill--err"
@@ -110,7 +142,7 @@ export function Layout() {
           </span>
         </header>
 
-        <main className="app-main">
+        <main className={`app-main${isStatusPage ? " app-main--status" : ""}`}>
           <Outlet />
         </main>
       </div>

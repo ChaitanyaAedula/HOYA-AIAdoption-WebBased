@@ -78,11 +78,13 @@ if ($ParseErrors -and $ParseErrors.Count -gt 0) { throw "Unable to parse ${Relea
 $HelperNames = @(
 	'ConvertTo-PipelineTimestamp', 'Get-AdoTfvcCollection', 'Get-AdoSourceChanges', 'Get-AdoTfvcBranchPaths',
 	'Get-TfvcBranchName', 'Get-AdoDevSourceChanges', 'Get-AdoCodeCheckIn', 'Get-AdoChangeWorkItemIds',
-	'Get-AdoLinkedWorkItem', 'Resolve-AdoReleaseWorkItem',
+	'Get-AdoLinkedWorkItem', 'Resolve-AdoReleaseWorkItem', 'Get-TfvcChangesetId', 'Get-AdoChangesetDataEntities',
 	'Add-ReleaseNoteParagraph', 'Add-ReleaseNoteTable', 'Get-ReleaseNoteSummaryRows',
-	'Get-ReleaseNotePreparedBy', 'Get-ReleaseNoteEnvironmentRows', 'Export-WordReleaseNotes'
+	'Get-ReleaseNotePreparedBy', 'Get-ReleaseNoteEnvironmentRows', 'Get-ReleaseNoteIteration', 'Export-WordReleaseNotes'
 )
 # Wording applied only to this script's copy of the Word generator; Auto-Release-Note.ps1 is not modified.
+# Prerequisites are now a built-in section of Export-WordReleaseNotes (shared with Auto-Release-Note.ps1's
+# own SharePoint lookup), so only cosmetic deployment-note wording needs patching here.
 $DeploymentWording = [ordered]@{
 	"'Release Summary'" = "'Deployment Summary'"
 	'Release Version:' = 'Deployment Version:'
@@ -90,13 +92,6 @@ $DeploymentWording = [ordered]@{
 	'Feature ID and Name release details' = 'Feature ID and Name deployment details'
 	'_RelNotes_' = '_DeploymentNotes_'
 	'Word release note was not created' = 'Word deployment note was not created'
-	# Deployment-only additions: a Prerequisites section (fed from SharePoint) ahead of Known issues.
-	'[array]$DataMigration = @()' = '[array]$DataMigration = @(), [array]$Prerequisites = @()'
-	"'4.  Data Migration'" = "'5.  Data Migration'"
-	"Add-ReleaseNoteParagraph `$Document '3.  Known issues' `$true" = "Add-ReleaseNoteParagraph `$Document '3.  Prerequisites' `$true
-				`$PrerequisiteRows = @(foreach (`$Prerequisite in `$Prerequisites) { ,@([string]`$Prerequisite.RelatedTo, [string]`$Prerequisite.Description) })
-				Add-ReleaseNoteTable `$Document @('Prerequisites (Related to)', 'Description') `$PrerequisiteRows @(190, 291.89)
-				Add-ReleaseNoteParagraph `$Document '4.  Known issues' `$true"
 }
 $HelperFunctions = @($ReleaseNoteAst.FindAll({ param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -in $HelperNames }, $true))
 foreach ($HelperName in $HelperNames) {
@@ -365,6 +360,14 @@ function Get-ChangesetReportRows {
 	}
 	$CheckIn = $Caches.CheckIns[$CheckInKey]
 
+	# Data Migration section source: every changeset is checked for touched Data Entity objects —
+	# if any entity is involved, Export-WordReleaseNotes surfaces it in the Data Migration section
+	# regardless of the linked work item's type/iteration/check-in status. Cached per changeset.
+	if (!$Caches.DataEntities.ContainsKey($CheckInKey)) {
+		$Caches.DataEntities[$CheckInKey] = @(Get-AdoChangesetDataEntities -BaseUrl $BaseUrl -Headers $Headers -Change $Change -RepositoryType 'TfsVersionControl' -CollectionCache $Caches.Collections)
+	}
+	$DataMigrationEntities = ($Caches.DataEntities[$CheckInKey] -join ', ')
+
 	$Rows = New-Object 'System.Collections.Generic.List[object]'
 	foreach ($Entry in $Entries) {
 		# Same meaning as the release note: Source = Dev branch/changeset, Target = Main branch/changeset.
@@ -443,6 +446,7 @@ function Get-ChangesetReportRows {
 				RootCause = [string]$WorkItem.RootCause
 				RootCauseDetailsAnalysis = [string]$WorkItem.RootCauseDetailsAnalysis
 				ADOAreaPath = [string]$WorkItem.AreaPath
+				DataMigrationEntities = $DataMigrationEntities
 				BugCreatedBy = $(if ($WorkItem.WorkItemType -eq 'Bug') { [string]$WorkItem.CreatedBy } else { '' })
 				BugCreatedDateTime = $BugCreated
 				CodeCheckInBy = [string]$CheckIn.By
@@ -579,7 +583,7 @@ if ($Candidates.Count -eq 0) {
 }
 
 $Caches = @{
-	WorkItems = @{}; Resolution = @{}; Collections = @{}; History = @{}; CheckIns = @{}; Links = @{}
+	WorkItems = @{}; Resolution = @{}; Collections = @{}; History = @{}; CheckIns = @{}; Links = @{}; DataEntities = @{}
 	BranchPaths = @(); BranchesLoaded = $false
 }
 $Rows = New-Object 'System.Collections.Generic.List[object]'
@@ -620,11 +624,12 @@ foreach ($Candidate in $Candidates) {
 			$Rows.Add([PSCustomObject][ordered]@{
 				SharePointItemId = $Candidate.Id; ChangesetId = [string]$ChangesetId
 				CreatedOn = $Candidate.CreatedOnText; MergeDate = $Candidate.MergeDateText
-				Workstream = $Candidate.Workstream; FDDNumber = $Candidate.FDDNumber; 				MergeStatus = $Candidate.MergeStatus
-								TargetBranchName = ''; TargetBranchChangesetId = $PairRecord.MainBranchChangeset
-								SourceBranchName = ''; SourceBranchChangesetId = [string]$ChangesetId
+				Workstream = $Candidate.Workstream; FDDNumber = $Candidate.FDDNumber; MergeStatus = $Candidate.MergeStatus
+				TargetBranchName = ''; TargetBranchChangesetId = $PairRecord.MainBranchChangeset
+				SourceBranchName = ''; SourceBranchChangesetId = [string]$ChangesetId
 				ADOId = $(if ($Candidate.NameAdoId -gt 0) { $Candidate.NameAdoId } else { '' }); ADOIdSource = $(if ($Candidate.NameAdoId -gt 0) { 'SharePoint (unverified)' } else { '' })
 				WorkItemType = ''; ADOTitle = ''; Priority = $null; RootCause = ''; RootCauseDetailsAnalysis = ''; ADOAreaPath = ''
+				DataMigrationEntities = ''
 				BugCreatedBy = ''; BugCreatedDateTime = ''; CodeCheckInBy = ''; CodeCheckInDateTime = ''; CodeCheckInComment = ''
 				'Justification (for empty ADOId)' = "Changeset lookup failed: $Message"
 			})

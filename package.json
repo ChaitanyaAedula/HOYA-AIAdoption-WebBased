@@ -13,6 +13,7 @@
     "build:client": "npm --prefix client run build",
     "build": "npm run build:client",
     "start": "npm --prefix server run start",
-    "launcher": "node launcher.js"
+    "launcher": "node launcher.js",
+    "stop:ports": "node scripts/stop-ports.js"
   }
 }

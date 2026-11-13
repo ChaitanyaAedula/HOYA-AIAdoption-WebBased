@@ -4,12 +4,58 @@ import { join } from "node:path";
 
 import { APP_ROOT, isFile, safeJoin } from "../lib/app-paths.js";
 import { startScriptRun } from "../lib/executor/script-executor.js";
+import type { RunDescriptor } from "../lib/executor/llm-executor.js";
 
 export const reportsRouter = Router();
 
 // Drop the ADO PowerShell scripts here. They write their output to ./Reports.
 const SCRIPTS_DIR = join(APP_ROOT, "tools", "ado-reports");
 const REPORTS_DIR = join(SCRIPTS_DIR, "Reports");
+let statusRun: RunDescriptor | undefined;
+
+reportsRouter.get("/status", async (_req, res, next) => {
+  try {
+    let report: unknown = null;
+    try {
+      report = JSON.parse(await fs.readFile(join(REPORTS_DIR, "Daily-Status.json"), "utf8"));
+      if (!report || typeof report !== "object" || !("schemaVersion" in report) || report.schemaVersion !== 1
+        || !("sheets" in report) || !Array.isArray(report.sheets) || report.sheets.length !== 4) {
+        throw new Error("Invalid Daily Status snapshot. Refresh to regenerate it.");
+      }
+    } catch (err) {
+      if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) throw err;
+    }
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      report,
+      run: statusRun ? {
+        runId: statusRun.runId,
+        startedAt: statusRun.startedAt,
+        endedAt: statusRun.endedAt ?? null,
+        exitCode: statusRun.exitCode ?? null,
+        lines: statusRun.buffer.filter((event) => event.data).slice(-12).map((event) => ({
+          kind: event.kind, text: event.data,
+        })),
+      } : null,
+    });
+  } catch (err) { next(err); }
+});
+
+reportsRouter.post("/status/refresh", (_req, res, next) => {
+  try {
+    if (statusRun && !statusRun.endedAt) {
+      res.status(409).json({ error: "A status refresh is already running. Its progress is shown on the Status page." });
+      return;
+    }
+    const scriptPath = join(SCRIPTS_DIR, "Daily-Status.ps1");
+    if (!isFile(scriptPath)) {
+      res.status(404).json({ error: "Daily-Status.ps1 is missing." });
+      return;
+    }
+    statusRun = startScriptRun({ scriptPath, cwd: SCRIPTS_DIR });
+    res.json({ runId: statusRun.runId, startedAt: statusRun.startedAt });
+  } catch (err) { next(err); }
+});
 
 interface ReportDef {
   id: string;
@@ -21,10 +67,10 @@ interface ReportDef {
 // To add a report: add an entry here and put its script in tools/ado-reports.
 const REPORTS: ReportDef[] = [
   {
-    id: "sit",
-    label: "SIT Test Report",
+    id: "test",
+    label: "Test Report",
     description: "Track overall, area-wise and end-to-end test progress in an Excel report.",
-    script: "SIT-Test-Report.ps1",
+    script: "test-report.ps1",
   },
   {
     id: "deployment-notes",

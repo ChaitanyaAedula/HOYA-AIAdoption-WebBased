@@ -20,6 +20,10 @@ npm-debug.log*
 *.tsbuildinfo
 tsconfig.tsbuildinfo
 
+# Daily Status live ADO snapshots (may contain internal work item data)
+tools/ado-reports/Reports/Daily-Status.json
+tools/ado-reports/Reports/Daily-Status-*.tmp
+
 # OS junk
 .DS_Store
 Thumbs.db

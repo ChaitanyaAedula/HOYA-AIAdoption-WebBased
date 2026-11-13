@@ -116,6 +116,13 @@ export interface ConfigMap {
   [key: string]: string | undefined;
 }
 
+export interface ConnectionsInfo {
+  adoOrganization?: string;
+  adoProject?: string;
+  sharePointSiteUrl?: string;
+  changesetLibraryName?: string;
+}
+
 export interface TreeNode {
   name: string;
   path: string;
@@ -158,13 +165,53 @@ export interface UploadFile {
   content: string; // base64
 }
 
+export interface StatusColumn {
+  key: string;
+  label: string;
+  filterLabel?: string;
+  format: "text" | "percent";
+}
+
+export interface StatusSheet {
+  id: string;
+  name: string;
+  columns: StatusColumn[];
+  headerRows: { cells: { label: string; rowSpan: number; colSpan: number }[] }[];
+  rows: { values: Record<string, string | number | null>; issues: Record<string, string> }[];
+}
+
+export interface DailyStatus {
+  schemaVersion: 1;
+  generatedAt: string;
+  asOfDate: string;
+  source: string;
+  issueRowCount: number;
+  warnings: string[];
+  sheets: StatusSheet[];
+}
+
+export interface StatusResponse {
+  report: DailyStatus | null;
+  run: {
+    runId: string;
+    startedAt: string;
+    endedAt: string | null;
+    exitCode: number | null;
+    lines: { kind: string; text: string }[];
+  } | null;
+}
+
 // -- API object --------------------------------------------------------------
 
 export const api = {
+  dailyStatus: () => getJson<StatusResponse>("/reports/status"),
+  refreshDailyStatus: () =>
+    postJson<{ runId: string; startedAt: string }, Record<string, never>>("/reports/status/refresh", {}),
   // Health & config
   health: () => getJson<HealthInfo>("/health"),
 
   getConfig: () => getJson<{ config: ConfigMap; workspaceEnv: string }>("/config"),
+  connections: () => getJson<ConnectionsInfo>("/config/connections"),
   saveConfig: (config: Partial<ConfigMap>) =>
     postJson<{ ok: boolean; message: string }, Partial<ConfigMap>>("/config", config),
   testConfig: (provider: string, settings?: Record<string, string>) =>
@@ -257,9 +304,13 @@ export const api = {
       analyzers: AnalyzerInfo[];
       files: Array<{ name: string; size: number; mtime: string }>;
     }>("/analyzers"),
-  runAnalyzer: (analyzerId: string) =>
-    postJson<{ runId: string; startedAt: string }, { analyzerId: string }>("/analyzers/run", { analyzerId }),
+  runAnalyzer: (analyzerId: string, model?: string) =>
+    postJson<{ runId: string; startedAt: string }, { analyzerId: string; model?: string }>("/analyzers/run", {
+      analyzerId,
+      model,
+    }),
   analyzerFileUrl: (name: string) => `${BASE}/analyzers/files/${encodeURIComponent(name)}`,
+  analyzerGenerations: () => getJson<{ entries: AnalyzerGenerationEntry[] }>("/analyzers/generations"),
 };
 
 export interface ReportInfo {
@@ -276,6 +327,19 @@ export interface AnalyzerInfo {
   description: string;
   script: string;
   available: boolean;
+}
+
+export interface AnalyzerGenerationEntry {
+  id: string;
+  title: string;
+  ts: string;
+  runner: string;
+  model: string | null;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  durationMs: number;
+  result: "completed" | "failed" | "stopped";
 }
 
 // Helper: convert a File to base64 (no data: prefix).

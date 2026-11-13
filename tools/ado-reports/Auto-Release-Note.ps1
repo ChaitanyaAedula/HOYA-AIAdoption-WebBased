@@ -1,5 +1,6 @@
 param(
 	[ValidateRange(1, 1)][int]$RunCount = 1,
+	[ValidateRange(1, 500)][int]$RunLookupCount = 15,
 	[string]$TimeZoneId = 'Singapore Standard Time',
 	[ValidateSet('Excel', 'Csv')][string]$ReportFormat = 'Excel',
 	[string]$DevBranchName = 'Dev',
@@ -10,7 +11,18 @@ param(
 	[string]$PreparedBy = '',
 	[hashtable]$EnvironmentUrls = @{},
 	[array]$KnownIssues = @(),
-	[array]$DataMigration = @()
+	[array]$DataMigration = @(),
+	# SharePoint list that holds Known issues / Prerequisites per changeset, keyed by the selected
+	# runs' changesets; same list/columns Auto-Deployment-Note.ps1 reads from.
+	[string]$SharePointSiteUrl = 'https://hoyagw.sharepoint.com/sites/GlobalERP-SynergyJointTeam',
+	[string]$SharePointListName = 'HOYA-ChangesetLibrary',
+	# Tenant that owns the SharePoint site (hoya.com); the Az login used for ADO may be in another tenant.
+	[string]$SharePointTenantId = 'bf781f77-403a-41b0-bc8d-aef742fcc54e',
+	[string]$SharePointChangesetField = 'ChangesetNumber',
+	[string]$SharePointKnownIssuesField = 'KnownIssues',
+	[string]$SharePointPrerequisitesField = 'Prerequisites',
+	[ValidateSet('Graph', 'SharePointRest')][string]$SharePointApi = 'Graph',
+	[switch]$SkipSharePointLookup
 )
 
 $ErrorActionPreference = 'Stop'
@@ -51,7 +63,7 @@ function Get-AdoPipelineBuilds {
 	param(
 		[Parameter(Mandatory)][string]$BaseUrl,
 		[Parameter(Mandatory)][System.Collections.IDictionary]$Headers,
-		[ValidateRange(1, 1)][int]$RunCount = 1,
+		[ValidateRange(1, 500)][int]$RunCount = 1,
 		[long]$PipelineId = 0,
 		[switch]$IncludeUnsuccessful
 	)
@@ -109,7 +121,7 @@ function ConvertTo-PipelineTimestamp {
 function Get-LatestPipelineRuns {
 	param(
 		[Parameter(Mandatory)][AllowEmptyCollection()][array]$Builds,
-		[ValidateRange(1, 1)][int]$RunCount = 1,
+		[ValidateRange(1, 500)][int]$RunCount = 1,
 		[Parameter(Mandatory)][System.TimeZoneInfo]$TimeZone,
 		[switch]$IncludeUnsuccessful
 	)
@@ -176,41 +188,228 @@ function Get-AdoPipelineDefinitions {
 	return @($Definitions.Values | Sort-Object name, id)
 }
 
-function Select-AdoPipelineDefinitions {
+function Select-AdoPipelineDefinition {
 	param(
 		[Parameter(Mandatory)][AllowEmptyCollection()][array]$Definitions,
 		[string[]]$Names
 	)
 
-	if ($Definitions.Count -eq 0) { return }
+	if ($Definitions.Count -eq 0) { return $null }
 	if ($Names.Count -gt 0) {
-		if ($Names -contains 'All') {
-			if ($Names.Count -ne 1) { throw 'Use All alone to select every available pipeline.' }
-			return $Definitions
-		}
-		$Selected = @{}
-		foreach ($Name in $Names) {
-			$Matches = @($Definitions | Where-Object name -EQ $Name)
-			if ($Matches.Count -ne 1) { throw "Pipeline '$Name' is missing or ambiguous in the current Azure DevOps project; use the selection window to select by ID." }
-			$Selected[[long]$Matches[0].id] = $Matches[0]
-		}
-		return @($Selected.Values | Sort-Object name, id)
+		if ($Names.Count -gt 1) { throw 'Only one pipeline may be selected; pass a single -PipelineNames value.' }
+		$Matches = @($Definitions | Where-Object name -EQ $Names[0])
+		if ($Matches.Count -ne 1) { throw "Pipeline '$($Names[0])' is missing or ambiguous in the current Azure DevOps project; use the selection window to select by ID." }
+		return $Matches[0]
 	}
 	if (Get-Command Out-GridView -ErrorAction SilentlyContinue) {
 		$Selection = @($Definitions | Select-Object @{ Name = 'PipelineName'; Expression = { $_.name } }, @{ Name = 'PipelineId'; Expression = { $_.id } }, path |
-			Out-GridView -Title 'Select pipelines from Azure DevOps, then click OK' -OutputMode Multiple)
-		return @($Definitions | Where-Object { $_.id -in $Selection.PipelineId })
+			Out-GridView -Title 'Select a pipeline from Azure DevOps, then click OK' -OutputMode Single)
+		if ($Selection.Count -eq 0) { return $null }
+		return @($Definitions | Where-Object { $_.id -eq $Selection[0].PipelineId })[0]
 	}
 	for ($Index = 0; $Index -lt $Definitions.Count; $Index++) { Write-Host "$($Index + 1). $($Definitions[$Index].name) (ID $($Definitions[$Index].id))" }
-	$Answer = Read-Host 'Enter pipeline numbers separated by commas, All, or Enter to cancel'
-	if ([string]::IsNullOrWhiteSpace($Answer)) { return }
-	if ($Answer.Trim() -eq 'All') { return $Definitions }
+	$Answer = Read-Host 'Enter the pipeline number, or Enter to cancel'
+	if ([string]::IsNullOrWhiteSpace($Answer)) { return $null }
+	$Number = 0
+	if (![int]::TryParse($Answer.Trim(), [ref]$Number) -or $Number -lt 1 -or $Number -gt $Definitions.Count) { throw 'Invalid pipeline selection.' }
+	return $Definitions[$Number - 1]
+}
+
+function New-PipelineRunSelectionWindow {
+	param(
+		[Parameter(Mandatory)][string]$PipelineName,
+		[Parameter(Mandatory)][array]$Runs
+	)
+	Add-Type -AssemblyName PresentationFramework
+	[xml]$xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        Title="Select successful runs" Width="780" Height="480"
+        WindowStartupLocation="CenterScreen" Topmost="True">
+  <DockPanel Margin="16">
+    <TextBlock DockPanel.Dock="Top" Name="Caption" Margin="0,0,0,8" TextWrapping="Wrap" FontWeight="Bold" />
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+      <Button Name="SelectButton" Content="Generate" Width="110" Margin="0,0,8,0" />
+      <Button Name="CancelButton" Content="Cancel" Width="100" IsCancel="True" />
+    </StackPanel>
+    <DataGrid Name="Runs" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+              HeadersVisibility="Column" SelectionMode="Extended">
+      <DataGrid.Columns>
+        <DataGridCheckBoxColumn Header="Select" Binding="{Binding Selected, Mode=TwoWay}" Width="55" />
+        <DataGridTextColumn Header="Build" Binding="{Binding BuildNumber}" Width="110" IsReadOnly="True" />
+        <DataGridTextColumn Header="Run Date" Binding="{Binding LastRun}" Width="150" IsReadOnly="True" />
+        <DataGridTextColumn Header="Branch" Binding="{Binding Branch}" Width="*" IsReadOnly="True" />
+        <DataGridTextColumn Header="Requested By" Binding="{Binding RequestedBy}" Width="160" IsReadOnly="True" />
+      </DataGrid.Columns>
+    </DataGrid>
+  </DockPanel>
+</Window>
+'@
+	$reader = New-Object System.Xml.XmlNodeReader $xaml
+	$window = [Windows.Markup.XamlReader]::Load($reader)
+	$caption = $window.FindName('Caption')
+	$grid = $window.FindName('Runs')
+	$button = $window.FindName('SelectButton')
+	$caption.Text = "Select one or more successful runs for '$PipelineName', then click Generate."
+	$rows = @($Runs | ForEach-Object {
+		[PSCustomObject]@{
+			Selected = $false
+			BuildNumber = $_.BuildNumber
+			LastRun = $_.LastRun
+			Branch = $_.Branch
+			RequestedBy = $_.RequestedBy
+			Run = $_
+		}
+	})
+	$grid.ItemsSource = $rows
+	$button.Add_Click({
+		$grid.CommitEdit([System.Windows.Controls.DataGridEditingUnit]::Row, $true) | Out-Null
+		$window.DialogResult = $true
+	}.GetNewClosure())
+	# Spawned from a background Node process, this window can otherwise open behind other windows
+	# without focus, looking "hung" even though it is just waiting for input the user cannot see.
+	$window.Add_Loaded({ $window.Activate() }.GetNewClosure())
+	return [PSCustomObject]@{ Window = $window; Rows = $rows }
+}
+
+function Select-AdoPipelineAndRuns {
+	param(
+		[Parameter(Mandatory)][AllowEmptyCollection()][array]$Definitions,
+		[Parameter(Mandatory)][string]$BaseUrl,
+		[Parameter(Mandatory)][System.Collections.IDictionary]$Headers,
+		[Parameter(Mandatory)][System.TimeZoneInfo]$TimeZone,
+		[ValidateRange(1, 500)][int]$RunLookupCount = 10
+	)
+
+	if ($Definitions.Count -eq 0) { return $null }
+	Add-Type -AssemblyName PresentationFramework
+	[xml]$xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        Title="Select a pipeline and its runs" Width="820" Height="560"
+        WindowStartupLocation="CenterScreen" Topmost="True">
+  <DockPanel Margin="16">
+    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+      <TextBlock Text="Pipeline (required):" Margin="0,0,0,4" />
+      <ComboBox Name="Pipelines" DisplayMemberPath="Label" MaxDropDownHeight="400" />
+    </StackPanel>
+    <TextBlock DockPanel.Dock="Top" Name="RunsCaption" Margin="0,0,0,6" TextWrapping="Wrap" FontWeight="Bold" />
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+      <Button Name="SelectButton" Content="Generate" Width="110" Margin="0,0,8,0" />
+      <Button Name="CancelButton" Content="Cancel" Width="100" IsCancel="True" />
+    </StackPanel>
+    <DataGrid Name="Runs" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+              HeadersVisibility="Column" SelectionMode="Extended">
+      <DataGrid.Columns>
+        <DataGridCheckBoxColumn Header="Select" Binding="{Binding Selected, Mode=TwoWay}" Width="55" />
+        <DataGridTextColumn Header="Build" Binding="{Binding BuildNumber}" Width="110" IsReadOnly="True" />
+        <DataGridTextColumn Header="Run Date" Binding="{Binding LastRun}" Width="150" IsReadOnly="True" />
+        <DataGridTextColumn Header="Branch" Binding="{Binding Branch}" Width="*" IsReadOnly="True" />
+        <DataGridTextColumn Header="Requested By" Binding="{Binding RequestedBy}" Width="160" IsReadOnly="True" />
+      </DataGrid.Columns>
+    </DataGrid>
+  </DockPanel>
+</Window>
+'@
+	$reader = New-Object System.Xml.XmlNodeReader $xaml
+	$window = [Windows.Markup.XamlReader]::Load($reader)
+	$combo = $window.FindName('Pipelines')
+	$runsCaption = $window.FindName('RunsCaption')
+	$grid = $window.FindName('Runs')
+	$button = $window.FindName('SelectButton')
+
+	$runsCaption.Text = "Successful runs (required) — select a pipeline above to list its last $RunLookupCount successful runs."
+	$combo.ItemsSource = @($Definitions | ForEach-Object { [PSCustomObject]@{ Label = "$($_.name) (ID $($_.id))"; Definition = $_ } })
+	$grid.ItemsSource = @()
+
+	# The run list is intentionally empty until a pipeline is chosen; runs always belong to exactly
+	# one pipeline, so showing a mixed or stale list before that choice would be misleading.
+	$combo.Add_SelectionChanged({
+		$grid.ItemsSource = @()
+		$Pipeline = $(if ($combo.SelectedItem) { $combo.SelectedItem.Definition } else { $null })
+		if (!$Pipeline) {
+			$runsCaption.Text = "Successful runs (required) — select a pipeline above to list its last $RunLookupCount successful runs."
+			return
+		}
+		$runsCaption.Text = "Loading successful runs for '$($Pipeline.name)'..."
+		try {
+			$Builds = @(Get-AdoPipelineBuilds -BaseUrl $BaseUrl -Headers $Headers -PipelineId $Pipeline.id -RunCount $RunLookupCount)
+			$Runs = @(Get-LatestPipelineRuns -Builds $Builds -RunCount $RunLookupCount -TimeZone $TimeZone)
+		}
+		catch {
+			$runsCaption.Text = "Failed to load runs for '$($Pipeline.name)': $($_.Exception.Message)"
+			return
+		}
+		$Rows = @($Runs | ForEach-Object {
+			[PSCustomObject]@{ Selected = $false; BuildNumber = $_.BuildNumber; LastRun = $_.LastRun; Branch = $_.Branch; RequestedBy = $_.RequestedBy; Run = $_ }
+		})
+		$grid.ItemsSource = $Rows
+		if ($Rows.Count -eq 0) { $runsCaption.Text = "No successful runs were found for '$($Pipeline.name)'." }
+		else { $runsCaption.Text = "Successful runs (required) — select one or more for '$($Pipeline.name)' (last $($Rows.Count) shown)." }
+	}.GetNewClosure())
+
+	$button.Add_Click({
+		if (!$combo.SelectedItem) {
+			[Windows.MessageBox]::Show($window, 'Select a pipeline before generating the report.', 'Pipeline required', 'OK', 'Warning') | Out-Null
+			return
+		}
+		$grid.CommitEdit([System.Windows.Controls.DataGridEditingUnit]::Row, $true) | Out-Null
+		$CheckedRows = @(@($grid.ItemsSource) | Where-Object Selected)
+		if ($CheckedRows.Count -eq 0) {
+			[Windows.MessageBox]::Show($window, 'Select at least one successful run before generating the report.', 'Run selection required', 'OK', 'Warning') | Out-Null
+			return
+		}
+		$window.DialogResult = $true
+	}.GetNewClosure())
+	# Spawned from a background Node process, this window can otherwise open behind other windows
+	# without focus, looking "hung" even though it is just waiting for input the user cannot see.
+	$window.Add_Loaded({ $window.Activate() }.GetNewClosure())
+
+	if ($window.ShowDialog() -ne $true) { return $null }
+	$SelectedPipeline = $combo.SelectedItem.Definition
+	$SelectedRuns = @(@($grid.ItemsSource) | Where-Object Selected | ForEach-Object { $_.Run })
+	return [PSCustomObject]@{ Pipeline = $SelectedPipeline; Runs = $SelectedRuns }
+}
+
+function Select-AdoPipelineRuns {
+	param(
+		[Parameter(Mandatory)]$Pipeline,
+		[Parameter(Mandatory)][string]$BaseUrl,
+		[Parameter(Mandatory)][System.Collections.IDictionary]$Headers,
+		[Parameter(Mandatory)][System.TimeZoneInfo]$TimeZone,
+		[ValidateRange(1, 500)][int]$RunLookupCount = 10
+	)
+
+	$Builds = @(Get-AdoPipelineBuilds -BaseUrl $BaseUrl -Headers $Headers -PipelineId $Pipeline.id -RunCount $RunLookupCount)
+	$Runs = @(Get-LatestPipelineRuns -Builds $Builds -RunCount $RunLookupCount -TimeZone $TimeZone)
+	if ($Runs.Count -eq 0) { return @() }
+	if ([Threading.Thread]::CurrentThread.ApartmentState -eq 'STA') {
+		try {
+			$picker = New-PipelineRunSelectionWindow -PipelineName $Pipeline.name -Runs $Runs
+			if ($picker.Window.ShowDialog() -ne $true) { return @() }
+			return @($picker.Rows | Where-Object Selected | ForEach-Object { $_.Run })
+		}
+		catch {
+			Write-Warning "Checkbox run picker unavailable ($($_.Exception.Message)); falling back to Out-GridView."
+		}
+	}
+	if (Get-Command Out-GridView -ErrorAction SilentlyContinue) {
+		$Selection = @($Runs | Select-Object @{ Name = 'BuildNumber'; Expression = { $_.BuildNumber } },
+			@{ Name = 'RunDate'; Expression = { $_.LastRun } }, @{ Name = 'Branch'; Expression = { $_.Branch } },
+			@{ Name = 'RequestedBy'; Expression = { $_.RequestedBy } }, @{ Name = 'RunId'; Expression = { $_.RunId } } |
+			Out-GridView -Title "Select one or more successful runs for '$($Pipeline.name)', then click OK" -OutputMode Multiple)
+		return @($Runs | Where-Object { $_.RunId -in $Selection.RunId })
+	}
+	for ($Index = 0; $Index -lt $Runs.Count; $Index++) {
+		Write-Host "$($Index + 1). Build $($Runs[$Index].BuildNumber) — $($Runs[$Index].LastRun) ($($Runs[$Index].Branch))"
+	}
+	$Answer = Read-Host 'Enter run numbers separated by commas, All, or Enter to cancel'
+	if ([string]::IsNullOrWhiteSpace($Answer)) { return @() }
+	if ($Answer.Trim() -eq 'All') { return $Runs }
 	$Indices = @($Answer -split ',' | ForEach-Object {
 		$Number = 0
-		if (![int]::TryParse($_.Trim(), [ref]$Number) -or $Number -lt 1 -or $Number -gt $Definitions.Count) { throw 'Invalid pipeline selection.' }
+		if (![int]::TryParse($_.Trim(), [ref]$Number) -or $Number -lt 1 -or $Number -gt $Runs.Count) { throw 'Invalid run selection.' }
 		$Number - 1
 	} | Sort-Object -Unique)
-	return @($Indices | ForEach-Object { $Definitions[$_] })
+	return @($Indices | ForEach-Object { $Runs[$_] })
 }
 
 function Get-AdoDeploymentCollection {
@@ -372,39 +571,30 @@ function Get-AdoRunDeploymentSummary {
 	}
 }
 
-function Get-SelectedPipelineOverview {
+function Get-SelectedRunsOverview {
 	param(
-		[Parameter(Mandatory)][array]$Pipelines,
-		[Parameter(Mandatory)][string]$BaseUrl,
-		[Parameter(Mandatory)][System.Collections.IDictionary]$Headers,
-		[Parameter(Mandatory)][System.TimeZoneInfo]$TimeZone,
-		[ValidateRange(1, 1)][int]$RunCount = 1
+		[Parameter(Mandatory)][AllowEmptyCollection()][array]$Runs,
+		[Parameter(Mandatory)][System.TimeZoneInfo]$TimeZone
 	)
 
 	$Overview = New-Object 'System.Collections.Generic.List[object]'
 	$SuccessfulRuns = New-Object 'System.Collections.Generic.List[object]'
-	foreach ($Pipeline in $Pipelines) {
-		$SuccessBuilds = @(Get-AdoPipelineBuilds -BaseUrl $BaseUrl -Headers $Headers -PipelineId $Pipeline.id -RunCount $RunCount)
-		$Successes = @(Get-LatestPipelineRuns -Builds $SuccessBuilds -RunCount $RunCount -TimeZone $TimeZone)
-		if ($Successes.Count -eq 0) { $Successes = @($null) }
-		foreach ($Success in $Successes) {
-		if ($Success) { $SuccessfulRuns.Add($Success) }
-		$Remarks = $(if (!$Success) { 'No successful run found; no changesets requested.' } else { '' })
+	foreach ($Run in @($Runs | Sort-Object -Property LastRun, RunId -Descending)) {
+		$SuccessfulRuns.Add($Run)
 		$Overview.Add([PSCustomObject][ordered]@{
-			PipelineName = [string]$Pipeline.name
-			PipelineId = [long]$Pipeline.id
-			RunId = $Success.RunId
-			LastSuccessfulBuildNumber = [string]$Success.BuildNumber
-			LastSuccessfulRunDateTime = [string]$Success.LastRun
-			LastSuccessfulRunStatus = [string]$Success.Status
-			LastSuccessfulRunResult = [string]$Success.Result
+			PipelineName = [string]$Run.PipelineName
+			PipelineId = [long]$Run.PipelineId
+			RunId = $Run.RunId
+			LastSuccessfulBuildNumber = [string]$Run.BuildNumber
+			LastSuccessfulRunDateTime = [string]$Run.LastRun
+			LastSuccessfulRunStatus = [string]$Run.Status
+			LastSuccessfulRunResult = [string]$Run.Result
 			CodeDeploymentSucceededTo = ''
 			CodeDeploymentFailedTo = ''
 			TimeZone = $TimeZone.Id
 			ChangeCount = 0
-			Remarks = $Remarks
+			Remarks = ''
 		})
-		}
 	}
 	return [PSCustomObject]@{ Headers = $Overview.ToArray(); SuccessfulRuns = $SuccessfulRuns.ToArray() }
 }
@@ -450,6 +640,19 @@ function Get-AdoBuildChanges {
 	return $Changes.ToArray()
 }
 
+function Get-TfvcChangesetId {
+	# Shared by the TFVC-aware changeset lookups below: strips an optional leading 'C' (as used in
+	# e.g. "C12345" changeset references) and parses the remainder as a positive changeset number.
+	# Returns 0 if the reference is not a valid positive changeset ID.
+	param([Parameter(Mandatory)]$Change)
+
+	$Reference = ([string]$Change.id).Trim()
+	if ($Reference.StartsWith('C', [StringComparison]::OrdinalIgnoreCase)) { $Reference = $Reference.Substring(1) }
+	$ChangesetId = 0
+	if (![int]::TryParse($Reference, [ref]$ChangesetId) -or $ChangesetId -le 0) { return 0 }
+	return $ChangesetId
+}
+
 function Get-AdoChangeWorkItemIds {
 	param(
 		[Parameter(Mandatory)][string]$BaseUrl,
@@ -462,12 +665,8 @@ function Get-AdoChangeWorkItemIds {
 	$ChangeId = [uri]::EscapeDataString([string]$Change.id)
 	$Type = [string]$Change.type
 	if ($Type -in @('TfsVersionControl', 'Tfvc') -or $RepositoryType -eq 'TfsVersionControl') {
-		$TfvcReference = ([string]$Change.id).Trim()
-		if ($TfvcReference.StartsWith('C', [StringComparison]::OrdinalIgnoreCase)) {
-			$TfvcReference = $TfvcReference.Substring(1)
-		}
-		$TfvcId = 0
-		if (![int]::TryParse($TfvcReference, [ref]$TfvcId) -or $TfvcId -le 0) {
+		$TfvcId = Get-TfvcChangesetId -Change $Change
+		if ($TfvcId -le 0) {
 			throw "Invalid TFVC changeset reference '$($Change.id)': expected a positive number or C-prefixed number."
 		}
 		$ProjectUri = [uri]($BaseUrl.TrimEnd('/') + '/')
@@ -554,6 +753,7 @@ function Get-AdoLinkedWorkItem {
 		Id = [long]$Item.id
 		Title = [string]$Item.fields.'System.Title'
 		AreaPath = [string]$Item.fields.'System.AreaPath'
+		IterationPath = [string]$Item.fields.'System.IterationPath'
 		WorkItemType = [string]$Item.fields.'System.WorkItemType'
 		CreatedBy = $CreatorName
 		CreatedDate = $Item.fields.'System.CreatedDate'
@@ -679,10 +879,8 @@ function Get-AdoSourceChanges {
 	if ($Change.type -notin @('TfsVersionControl', 'Tfvc') -and $RepositoryType -ne 'TfsVersionControl') {
 		return [PSCustomObject]@{ Change = $Change; SourceId = ''; SourceItemPath = ''; LinkWorkItems = $true }
 	}
-	$Reference = ([string]$Change.id).Trim()
-	if ($Reference.StartsWith('C', [StringComparison]::OrdinalIgnoreCase)) { $Reference = $Reference.Substring(1) }
-	$TargetId = 0
-	if (![int]::TryParse($Reference, [ref]$TargetId) -or $TargetId -le 0) { throw "Invalid TFVC changeset reference '$($Change.id)'." }
+	$TargetId = Get-TfvcChangesetId -Change $Change
+	if ($TargetId -le 0) { throw "Invalid TFVC changeset reference '$($Change.id)'." }
 	$ProjectUri = [uri]($BaseUrl.TrimEnd('/') + '/')
 	$OrganizationUrl = ([uri]::new($ProjectUri, '../')).AbsoluteUri.TrimEnd('/')
 	$Items = @(Get-AdoTfvcCollection -UriBase "$OrganizationUrl/_apis/tfvc/changesets/$TargetId/changes?api-version=7.1" -Headers $Headers -ResponseCache $CollectionCache)
@@ -766,6 +964,51 @@ function Get-TfvcBranchName {
 	return ''
 }
 
+function Get-ReleaseNoteIteration {
+	param([AllowEmptyString()][string]$IterationPath)
+
+	if ([string]::IsNullOrWhiteSpace($IterationPath)) { return '' }
+	# Same short environment/phase labels defectAnalyser.ps1 derives from Iteration Path (FUT/SIT),
+	# plus DM since it also appears as an iteration/environment name in this project.
+	if ($IterationPath -match '(?i)\bFUT\b') { return 'FUT' }
+	if ($IterationPath -match '(?i)\bSIT\b') { return 'SIT' }
+	if ($IterationPath -match '(?i)\bDM\b') { return 'DM' }
+	$Segments = @(($IterationPath -split '[\\/]') | Where-Object { $_ })
+	if ($Segments.Count -eq 0) { return '' }
+	return $Segments[-1]
+}
+
+function Get-AdoChangesetDataEntities {
+	param(
+		[Parameter(Mandatory)][string]$BaseUrl,
+		[Parameter(Mandatory)][System.Collections.IDictionary]$Headers,
+		[Parameter(Mandatory)]$Change,
+		[string]$RepositoryType,
+		[System.Collections.IDictionary]$CollectionCache
+	)
+
+	if ($Change.type -notin @('TfsVersionControl', 'Tfvc') -and $RepositoryType -ne 'TfsVersionControl') { return @() }
+	$ChangesetId = Get-TfvcChangesetId -Change $Change
+	if ($ChangesetId -le 0) { return @() }
+	$ProjectUri = [uri]($BaseUrl.TrimEnd('/') + '/')
+	$OrganizationUrl = ([uri]::new($ProjectUri, '../')).AbsoluteUri.TrimEnd('/')
+	$Items = @(Get-AdoTfvcCollection -UriBase "$OrganizationUrl/_apis/tfvc/changesets/$ChangesetId/changes?api-version=7.1" -Headers $Headers -ResponseCache $CollectionCache)
+	$Entities = New-Object 'System.Collections.Generic.List[string]'
+	$Seen = @{}
+	foreach ($Item in $Items) {
+		$Path = [string]$Item.item.path
+		if ([string]::IsNullOrWhiteSpace($Path)) { continue }
+		# Data entity AOT objects live under a "...\Data Entities\<EntityName>.xml" (or AxDataEntityView)
+		# folder in the D365 F&O model structure; the file name (without extension) is the entity name.
+		if ($Path -notmatch '(?i)[\\/](Data\s*Entit(?:y|ies)|AxDataEntityView)[\\/]') { continue }
+		$FileName = $Path.Split('\/')[-1]
+		$EntityName = [System.IO.Path]::GetFileNameWithoutExtension($FileName)
+		if ([string]::IsNullOrWhiteSpace($EntityName)) { continue }
+		if (!$Seen.ContainsKey($EntityName)) { $Entities.Add($EntityName); $Seen[$EntityName] = $true }
+	}
+	return $Entities.ToArray()
+}
+
 function Get-AdoDevSourceChanges {
 	param(
 		[Parameter(Mandatory)][string]$BaseUrl,
@@ -847,9 +1090,8 @@ function Get-AdoCodeCheckIn {
 	$Comment = [string]$Change.message
 	$Timestamp = $Change.timestamp
 	if ($Change.type -in @('TfsVersionControl', 'Tfvc') -or $RepositoryType -eq 'TfsVersionControl') {
-		$Reference = ([string]$Change.id).Trim() -replace '^[Cc]', ''
-		$ChangesetId = 0
-		if (![int]::TryParse($Reference, [ref]$ChangesetId) -or $ChangesetId -le 0) { throw "Invalid TFVC changeset reference '$($Change.id)'." }
+		$ChangesetId = Get-TfvcChangesetId -Change $Change
+		if ($ChangesetId -le 0) { throw "Invalid TFVC changeset reference '$($Change.id)'." }
 		$ProjectUri = [uri]($BaseUrl.TrimEnd('/') + '/')
 		$OrganizationUrl = ([uri]::new($ProjectUri, '../')).AbsoluteUri.TrimEnd('/')
 		$Uri = "$OrganizationUrl/_apis/tfvc/changesets/$ChangesetId`?api-version=7.1"
@@ -885,6 +1127,217 @@ function Get-AdoCodeCheckIn {
 	return [PSCustomObject]@{ By = $CheckInBy; DateTime = $DateTimeText; Comment = $Comment }
 }
 
+function ConvertTo-PlainToken {
+	param([Parameter(Mandatory)]$AccessToken)
+
+	$Value = $AccessToken.Token
+	if ($Value -is [System.Security.SecureString]) {
+		$Pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Value)
+		try { $Value = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($Pointer) }
+		finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($Pointer) }
+	}
+	if ([string]::IsNullOrWhiteSpace([string]$Value)) { throw 'Unable to acquire an access token.' }
+	return [string]$Value
+}
+
+function ConvertTo-ListFieldKey {
+	param([string]$Name)
+
+	return (($Name -replace '(?i)_x0020_', ' ') -replace '[^a-zA-Z0-9]', '').ToLowerInvariant()
+}
+
+function Get-ListValue {
+	param($Fields, [string]$Name)
+
+	if ($null -eq $Fields -or [string]::IsNullOrWhiteSpace($Name)) { return $null }
+	$NormalizedName = ConvertTo-ListFieldKey $Name
+	if ($Fields -is [System.Collections.IDictionary]) {
+		if ($Fields.Contains($Name)) { return $Fields[$Name] }
+		$PropertyName = $Fields.Keys | Where-Object { (ConvertTo-ListFieldKey ([string]$_)) -eq $NormalizedName } | Select-Object -First 1
+		if ($null -ne $PropertyName) { return $Fields[$PropertyName] }
+	}
+	else {
+		$Property = $Fields.PSObject.Properties[$Name]
+		if ($Property) { return $Property.Value }
+		$Property = $Fields.PSObject.Properties | Where-Object { (ConvertTo-ListFieldKey $_.Name) -eq $NormalizedName } | Select-Object -First 1
+		if ($Property) { return $Property.Value }
+	}
+	return $null
+}
+
+function Test-ListFieldExists {
+	param($Fields, [string]$Name)
+
+	if ($null -eq $Fields -or [string]::IsNullOrWhiteSpace($Name)) { return $false }
+	$NormalizedName = ConvertTo-ListFieldKey $Name
+	if ($Fields -is [System.Collections.IDictionary]) {
+		if ($Fields.Contains($Name)) { return $true }
+		return $null -ne ($Fields.Keys | Where-Object { (ConvertTo-ListFieldKey ([string]$_)) -eq $NormalizedName } | Select-Object -First 1)
+	}
+	if ($Fields.PSObject.Properties[$Name]) { return $true }
+	return $null -ne ($Fields.PSObject.Properties | Where-Object { (ConvertTo-ListFieldKey $_.Name) -eq $NormalizedName } | Select-Object -First 1)
+}
+
+function Get-ListFieldNames {
+	param($Fields)
+
+	if ($null -eq $Fields) { return @() }
+	if ($Fields -is [System.Collections.IDictionary]) { return @($Fields.Keys | Sort-Object) }
+	return @($Fields.PSObject.Properties.Name | Where-Object { $_ -notmatch '^(@odata\.|odata\.)' } | Sort-Object)
+}
+
+function Join-ListValue {
+	param($Value)
+
+	if ($null -eq $Value) { return '' }
+	return (@($Value) | ForEach-Object { [string]$_ }) -join ', '
+}
+
+function Invoke-ListRestMethodWithRetry {
+	param([Parameter(Mandatory)][string]$Uri, [Parameter(Mandatory)][hashtable]$Headers)
+
+	for ($Attempt = 1; ; $Attempt++) {
+		try { return Invoke-RestMethod -Uri $Uri -Headers $Headers -Method Get -ErrorAction Stop }
+		catch {
+			if ($Attempt -ge 3 -or $_.Exception.Message -notmatch 'transport connection|SSL|connection|timed out|temporarily') { throw }
+			Write-Warning "Transient SharePoint/Graph error (attempt $Attempt): $($_.Exception.Message) Retrying..."
+			Start-Sleep -Seconds (2 * $Attempt)
+		}
+	}
+}
+
+function Get-GraphPages {
+	param([Parameter(Mandatory)][string]$Uri, [Parameter(Mandatory)][hashtable]$GraphHeaders)
+
+	$Items = New-Object 'System.Collections.Generic.List[object]'
+	$Seen = @{}
+	while ($Uri) {
+		if ($Seen.ContainsKey($Uri)) { throw 'Microsoft Graph returned a repeated paging link.' }
+		$Seen[$Uri] = $true
+		$Response = Invoke-ListRestMethodWithRetry -Uri $Uri -Headers $GraphHeaders
+		foreach ($Value in @($Response.value)) { if ($null -ne $Value) { $Items.Add($Value) } }
+		$Uri = [string]$Response.'@odata.nextLink'
+	}
+	return $Items.ToArray()
+}
+
+function Get-SharePointListItemsGraph {
+	param(
+		[Parameter(Mandatory)][string]$SiteUrl,
+		[Parameter(Mandatory)][string]$ListName,
+		[Parameter(Mandatory)][string]$TenantId
+	)
+
+	$GraphHeaders = @{
+		Authorization = 'Bearer ' + (ConvertTo-PlainToken (Get-AzAccessToken -ResourceUrl 'https://graph.microsoft.com' -TenantId $TenantId -ErrorAction Stop))
+		Accept = 'application/json'
+	}
+	$Site = [uri]$SiteUrl
+	$SitePath = $Site.AbsolutePath.TrimEnd('/')
+	$SiteInfo = Invoke-ListRestMethodWithRetry -Uri "https://graph.microsoft.com/v1.0/sites/$($Site.Host):$SitePath" -Headers $GraphHeaders
+	$Lists = @(Get-GraphPages -Uri "https://graph.microsoft.com/v1.0/sites/$($SiteInfo.id)/lists?`$select=id,name,displayName&`$top=200" -GraphHeaders $GraphHeaders)
+	$List = $Lists | Where-Object { $_.displayName -eq $ListName -or $_.name -eq $ListName -or $_.id -eq $ListName } | Select-Object -First 1
+	if (!$List) { throw "List '$ListName' was not found on $SiteUrl. Available: $(($Lists | ForEach-Object displayName) -join ', ')" }
+	$Raw = @(Get-GraphPages -Uri "https://graph.microsoft.com/v1.0/sites/$($SiteInfo.id)/lists/$($List.id)/items?`$expand=fields&`$top=500" -GraphHeaders $GraphHeaders)
+	foreach ($Item in $Raw) {
+		[PSCustomObject]@{ Id = [string]$Item.id; Fields = $Item.fields }
+	}
+}
+
+function Get-SharePointListItemsRest {
+	param(
+		[Parameter(Mandatory)][string]$SiteUrl,
+		[Parameter(Mandatory)][string]$ListName,
+		[Parameter(Mandatory)][string]$TenantId
+	)
+
+	$Site = [uri]$SiteUrl
+	$RestHeaders = @{
+		Authorization = 'Bearer ' + (ConvertTo-PlainToken (Get-AzAccessToken -ResourceUrl "https://$($Site.Host)" -TenantId $TenantId -ErrorAction Stop))
+		Accept = 'application/json;odata=nometadata'
+	}
+	$EscapedName = $ListName.Replace("'", "''")
+	$Uri = $SiteUrl.TrimEnd('/') + "/_api/web/lists/getbytitle('" + [uri]::EscapeDataString($EscapedName) + "')/items?`$top=500"
+	$Seen = @{}
+	while ($Uri) {
+		if ($Seen.ContainsKey($Uri)) { throw 'SharePoint returned a repeated paging link.' }
+		$Seen[$Uri] = $true
+		$Response = Invoke-ListRestMethodWithRetry -Uri $Uri -Headers $RestHeaders
+		foreach ($Item in @($Response.value)) {
+			if ($null -eq $Item) { continue }
+			[PSCustomObject]@{ Id = [string]$Item.Id; Fields = $Item }
+		}
+		$Uri = [string]$Response.'odata.nextLink'
+	}
+}
+
+function Get-ChangesetNumbers {
+	param($Value)
+
+	if ($null -eq $Value) { return @() }
+	$Numbers = foreach ($Part in ([string]$Value -split '[,;\s]+')) {
+		if ($Part -match '^[Cc]?(\d+)(\.0+)?$') { [int]$Matches[1] }
+	}
+	return @($Numbers | Where-Object { $_ -gt 0 })
+}
+
+function Get-ChangesetSharePointNotes {
+	param(
+		[Parameter(Mandatory)][AllowEmptyCollection()][array]$ChangesetIds,
+		[Parameter(Mandatory)][string]$SiteUrl,
+		[Parameter(Mandatory)][string]$ListName,
+		[Parameter(Mandatory)][string]$TenantId,
+		[Parameter(Mandatory)][string]$ChangesetField,
+		[Parameter(Mandatory)][string]$KnownIssuesFieldName,
+		[Parameter(Mandatory)][string]$PrerequisitesFieldName,
+		[ValidateSet('Graph', 'SharePointRest')][string]$Api = 'Graph'
+	)
+
+	$Result = [PSCustomObject]@{ KnownIssues = @(); Prerequisites = @() }
+	# Use the same integer-only parser as the SharePoint-side values so both sides of the comparison
+	# tolerate stray text, decimals, or "C"-prefixed changeset ids without throwing or mismatching.
+	$WantedIds = @($ChangesetIds | ForEach-Object { Get-ChangesetNumbers $_ } | Select-Object -Unique)
+	if ($WantedIds.Count -eq 0) { return $Result }
+	$ListItems = @($(if ($Api -eq 'Graph') { Get-SharePointListItemsGraph -SiteUrl $SiteUrl -ListName $ListName -TenantId $TenantId } else { Get-SharePointListItemsRest -SiteUrl $SiteUrl -ListName $ListName -TenantId $TenantId }))
+	Write-Host "SharePoint list '$ListName' returned $($ListItems.Count) item(s); matching against changeset(s): $($WantedIds -join ', ')." -ForegroundColor Cyan
+	$KnownIssueRows = New-Object 'System.Collections.Generic.List[object]'
+	$PrerequisiteRows = New-Object 'System.Collections.Generic.List[object]'
+	$MatchedItemCount = 0
+	$KnownFieldMissingOnMatch = $false
+	$PrereqFieldMissingOnMatch = $false
+	$SampleFieldNames = $null
+	foreach ($Item in $ListItems) {
+		$ItemChangesets = @(Get-ChangesetNumbers (Get-ListValue $Item.Fields $ChangesetField))
+		$Matched = @($ItemChangesets | Where-Object { $_ -in $WantedIds } | Sort-Object -Unique)
+		if ($Matched.Count -eq 0) { continue }
+		$MatchedItemCount++
+		$RelatedTo = 'Changeset ' + ($Matched -join ', ')
+		$KnownExists = Test-ListFieldExists -Fields $Item.Fields -Name $KnownIssuesFieldName
+		$PrereqExists = Test-ListFieldExists -Fields $Item.Fields -Name $PrerequisitesFieldName
+		if (!$KnownExists) { $KnownFieldMissingOnMatch = $true }
+		if (!$PrereqExists) { $PrereqFieldMissingOnMatch = $true }
+		if ((!$KnownExists -or !$PrereqExists) -and $null -eq $SampleFieldNames) { $SampleFieldNames = Get-ListFieldNames -Fields $Item.Fields }
+		$KnownText = (Join-ListValue (Get-ListValue $Item.Fields $KnownIssuesFieldName)).Trim()
+		$PrereqText = (Join-ListValue (Get-ListValue $Item.Fields $PrerequisitesFieldName)).Trim()
+		Write-Host "SharePoint item $($Item.Id) matched $RelatedTo — KnownIssues: $(if ($KnownText) { "'$KnownText'" } else { '(blank)' }); Prerequisites: $(if ($PrereqText) { "'$PrereqText'" } else { '(blank)' })" -ForegroundColor DarkGray
+		if (![string]::IsNullOrWhiteSpace($KnownText)) { $KnownIssueRows.Add([PSCustomObject]@{ RelatedTo = $RelatedTo; Description = $KnownText }) }
+		if (![string]::IsNullOrWhiteSpace($PrereqText)) { $PrerequisiteRows.Add([PSCustomObject]@{ RelatedTo = $RelatedTo; Description = $PrereqText }) }
+	}
+	if ($MatchedItemCount -eq 0) {
+		Write-Warning "No SharePoint item in '$ListName' has a '$ChangesetField' value matching changeset(s) $($WantedIds -join ', ')."
+	}
+	elseif ($KnownFieldMissingOnMatch -or $PrereqFieldMissingOnMatch) {
+		$Missing = @(
+			if ($KnownFieldMissingOnMatch) { "'$KnownIssuesFieldName' (-SharePointKnownIssuesField)" }
+			if ($PrereqFieldMissingOnMatch) { "'$PrerequisitesFieldName' (-SharePointPrerequisitesField)" }
+		) -join ' and '
+		Write-Warning "Matched SharePoint item(s) have no column named $Missing. Actual columns on a matched item: $($SampleFieldNames -join ', '). Pass the correct column name(s) via the matching parameter."
+	}
+	$Result.KnownIssues = $KnownIssueRows.ToArray()
+	$Result.Prerequisites = $PrerequisiteRows.ToArray()
+	return $Result
+}
+
 function Get-PipelineChangesReport {
 	param(
 		[Parameter(Mandatory)][AllowEmptyCollection()][array]$Runs,
@@ -904,6 +1357,7 @@ function Get-PipelineChangesReport {
 	$MergeHistoryCache = @{}
 	$TfvcCollectionCache = @{}
 	$CheckInCache = @{}
+	$DataEntitiesCache = @{}
 	$BranchPaths = @()
 	$BranchesLoaded = $false
 	foreach ($Run in $Runs) {
@@ -1003,6 +1457,14 @@ function Get-PipelineChangesReport {
 				if ($WorkItem.WorkItemType -eq 'Bug' -and $WorkItem.CreatedDate) {
 					$BugCreatedDateTime = [System.TimeZoneInfo]::ConvertTime((ConvertTo-PipelineTimestamp $WorkItem.CreatedDate), $TimeZone).ToString('yyyy-MM-dd HH:mm:ss zzz')
 				}
+				# Data Migration section source: every changeset is checked for touched Data Entity
+				# objects — if any entity is involved, it's surfaced in section 5 regardless of the
+				# linked work item's type, iteration, or check-in status. Cached per changeset since
+				# multiple linked work items can share the same change.
+				if (!$DataEntitiesCache.ContainsKey($ChangeKey)) {
+					$DataEntitiesCache[$ChangeKey] = @(Get-AdoChangesetDataEntities -BaseUrl $BaseUrl -Headers $Headers -Change $Change -RepositoryType $Run.RepositoryType -CollectionCache $TfvcCollectionCache)
+				}
+				$DataMigrationEntities = ($DataEntitiesCache[$ChangeKey] -join ', ')
 				$Lines.Add([PSCustomObject][ordered]@{
 				RunId = $Run.RunId
 				PipelineId = $Run.PipelineId
@@ -1019,6 +1481,8 @@ function Get-PipelineChangesReport {
 				RootCause = [string]$WorkItem.RootCause
 				RootCauseDetailsAnalysis = [string]$WorkItem.RootCauseDetailsAnalysis
 				ADOAreaPath = [string]$WorkItem.AreaPath
+				ADOIterationPath = [string]$WorkItem.IterationPath
+				DataMigrationEntities = $DataMigrationEntities
 				BugCreatedBy = $(if ($WorkItem.WorkItemType -eq 'Bug') { [string]$WorkItem.CreatedBy } else { '' })
 				BugCreatedDateTime = $BugCreatedDateTime
 				CodeCheckInBy = [string]$CheckIn.By
@@ -1055,7 +1519,7 @@ function Export-PipelineChangesReport {
 		}
 	)
 	$ExportHeaders = @($HeaderRows | Select-Object -Property $HeaderColumns)
-	$LineColumns = @('RunId', 'PipelineId', 'PipelineName', 'BuildNumber', 'TargetBranchName', 'TargetBranchChangesetId', 'SourceBranchName', 'SourceBranchChangesetId', 'ADOId', 'WorkItemType', 'ADOTitle', 'Priority', 'RootCause', 'RootCauseDetailsAnalysis', 'ADOAreaPath', 'BugCreatedBy', 'BugCreatedDateTime', 'CodeCheckInBy', 'CodeCheckInDateTime', 'CodeCheckInComment', 'Justification (for empty ADOId)')
+	$LineColumns = @('RunId', 'PipelineId', 'PipelineName', 'BuildNumber', 'TargetBranchName', 'TargetBranchChangesetId', 'SourceBranchName', 'SourceBranchChangesetId', 'ADOId', 'WorkItemType', 'ADOTitle', 'Priority', 'RootCause', 'RootCauseDetailsAnalysis', 'ADOAreaPath', 'ADOIterationPath', 'DataMigrationEntities', 'BugCreatedBy', 'BugCreatedDateTime', 'CodeCheckInBy', 'CodeCheckInDateTime', 'CodeCheckInComment', 'Justification (for empty ADOId)')
 	$ExportLines = @($Lines | Select-Object -Property *, @{ Name = 'Justification (for empty ADOId)'; Expression = { $_.Justification } } -ExcludeProperty Justification)
 	if ($Format -eq 'Csv') {
 		$ExportHeaders | Export-Csv -Path "${PathBase}_Headers.csv" -NoTypeInformation -Encoding UTF8
@@ -1232,6 +1696,7 @@ function Export-WordReleaseNotes {
 		[string]$PreparedBy = '',
 		[hashtable]$EnvironmentUrls = @{},
 		[array]$KnownIssues = @(),
+		[array]$Prerequisites = @(),
 		[array]$DataMigration = @()
 	)
 
@@ -1254,12 +1719,20 @@ function Export-WordReleaseNotes {
 		$Word.Visible = $false
 		$Word.DisplayAlerts = 0
 		$Word.AutomationSecurity = 3
-		foreach ($Run in $Eligible) {
-			Write-Host "Creating Word release note for run $($Run.RunId)..." -ForegroundColor Cyan
-			$RunKey = [string]$Run.RunId
-			$Header = $HeadersByRun[$RunKey]
-			$RunLines = @()
-			if ($LinesByRun.ContainsKey($RunKey)) { $RunLines = $LinesByRun[$RunKey].ToArray() }
+		foreach ($Group in @($Eligible | Group-Object -Property PipelineName)) {
+			$GroupRuns = @($Group.Group | Sort-Object -Property LastRun, RunId -Descending)
+			$PrimaryRun = $GroupRuns[0]
+			Write-Host "Creating Word release note for pipeline $($Group.Name) ($($GroupRuns.Count) run(s))..." -ForegroundColor Cyan
+			$RunLines = New-Object 'System.Collections.Generic.List[object]'
+			$GroupHeaders = New-Object 'System.Collections.Generic.List[object]'
+			foreach ($GroupRun in $GroupRuns) {
+				$RunKey = [string]$GroupRun.RunId
+				if ($LinesByRun.ContainsKey($RunKey)) { foreach ($Line in $LinesByRun[$RunKey]) { $RunLines.Add($Line) } }
+				if ($HeadersByRun.ContainsKey($RunKey)) { $GroupHeaders.Add($HeadersByRun[$RunKey]) }
+			}
+			$RunLines = $RunLines.ToArray()
+			$CombinedEnvironments = (@($GroupHeaders | ForEach-Object { ([string]$_.CodeDeploymentSucceededTo) -split ',\s*' } | Where-Object { $_ } | Select-Object -Unique) -join ', ')
+			$CombinedPreparedBy = (@($GroupRuns | ForEach-Object { Get-ReleaseNotePreparedBy -Run $_ -PreparedBy $PreparedBy } | Where-Object { $_ } | Select-Object -Unique) -join ', ')
 			$Document = $null
 			try {
 				$Document = $Word.Documents.Add()
@@ -1272,15 +1745,15 @@ function Export-WordReleaseNotes {
 				$Document.Content.Font.Size = 10
 				Add-ReleaseNoteParagraph $Document $Title $true 12 1
 				Add-ReleaseNoteParagraph $Document 'Release Summary' $true
-				Add-ReleaseNoteParagraph $Document "Release Version: $($Run.BuildNumber)"
+				Add-ReleaseNoteParagraph $Document "Release Version: $(($GroupRuns | ForEach-Object { $_.BuildNumber }) -join ', ')"
 				$SummaryRows = @(Get-ReleaseNoteSummaryRows -Lines $RunLines)
 				Add-ReleaseNoteTable -Document $Document -Columns @('', '') -Rows $SummaryRows -Widths @(80, 401.89) -NoHeader -BoldData
 				$ReleaseDate = ''
-				if ($Run.LastRun) { $ReleaseDate = ([datetime]::ParseExact([string]$Run.LastRun, 'yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)).ToString('dd/MM/yyyy') }
+				if ($PrimaryRun.LastRun) { $ReleaseDate = ([datetime]::ParseExact([string]$PrimaryRun.LastRun, 'yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)).ToString('dd/MM/yyyy') }
 				Add-ReleaseNoteParagraph $Document "Release Date: $ReleaseDate"
-				Add-ReleaseNoteParagraph $Document "Environment: $($Header.CodeDeploymentSucceededTo)"
+				Add-ReleaseNoteParagraph $Document "Environment: $CombinedEnvironments"
 				Add-ReleaseNoteParagraph $Document 'Environment URLs:'
-				$EnvironmentRows = @(Get-ReleaseNoteEnvironmentRows -Environments ([string]$Header.CodeDeploymentSucceededTo) -EnvironmentUrls $EnvironmentUrls)
+				$EnvironmentRows = @(Get-ReleaseNoteEnvironmentRows -Environments $CombinedEnvironments -EnvironmentUrls $EnvironmentUrls)
 				Add-ReleaseNoteTable -Document $Document -Columns @('Environment', 'URL') -Rows $EnvironmentRows -Widths @(150, 331.89)
 				$EnvironmentTable = $Document.Tables.Item($Document.Tables.Count)
 				for ($RowIndex = 0; $RowIndex -lt $EnvironmentRows.Count; $RowIndex++) {
@@ -1292,8 +1765,7 @@ function Export-WordReleaseNotes {
 						$null = $Document.Hyperlinks.Add($LinkRange, $Url)
 					}
 				}
-				$RunPreparedBy = Get-ReleaseNotePreparedBy -Run $Run -PreparedBy $PreparedBy
-				Add-ReleaseNoteParagraph $Document "Prepared By: $RunPreparedBy"
+				Add-ReleaseNoteParagraph $Document "Prepared By: $CombinedPreparedBy"
 				Add-ReleaseNoteParagraph $Document '1.  New Features' $true
 				Add-ReleaseNoteParagraph $Document 'Feature ID and Name release details'
 				$Features = @($RunLines | Where-Object { $_.ADOId -and $_.WorkItemType -in @('Product Backlog Item', 'PBI') } | Sort-Object ADOId -Unique)
@@ -1301,15 +1773,35 @@ function Export-WordReleaseNotes {
 				Add-ReleaseNoteTable -Document $Document -Columns @('Feature ID', 'Feature Name') -Rows $FeatureRows -Widths @(90, 391.89) -BoldData
 				Add-ReleaseNoteParagraph $Document '2.  Defect Fixes' $true
 				$Bugs = @($RunLines | Where-Object { $_.ADOId -and $_.WorkItemType -eq 'Bug' } | Sort-Object ADOId -Unique)
-				$BugRows = @(foreach ($Bug in $Bugs) { ,@([string]$Bug.ADOId, [string]$Bug.ADOTitle, ([string]$Bug.ADOAreaPath).Split('\')[-1]) })
-				Add-ReleaseNoteTable -Document $Document -Columns @('Defect #', 'Defect Title', 'Work Area') -Rows $BugRows -Widths @(80, 310, 91.89) -BoldData
-				Add-ReleaseNoteParagraph $Document '3.  Known issues' $true
+				$BugRows = @(foreach ($Bug in $Bugs) { ,@([string]$Bug.ADOId, [string]$Bug.ADOTitle, ([string]$Bug.ADOAreaPath).Split('\')[-1], (Get-ReleaseNoteIteration ([string]$Bug.ADOIterationPath))) })
+				Add-ReleaseNoteTable -Document $Document -Columns @('Defect #', 'Defect Title', 'Work Area', 'Iteration') -Rows $BugRows -Widths @(70, 251.89, 90, 70) -BoldData
+				Add-ReleaseNoteParagraph $Document '3.  Prerequisites' $true
+				$PrerequisiteRows = @(foreach ($Prerequisite in $Prerequisites) { ,@([string]$Prerequisite.RelatedTo, [string]$Prerequisite.Description) })
+				Add-ReleaseNoteTable $Document @('Prerequisites (Related to)', 'Description') $PrerequisiteRows @(190, 291.89)
+				Add-ReleaseNoteParagraph $Document '4.  Known issues' $true
 				$IssueRows = @(foreach ($Issue in $KnownIssues) { ,@([string]$Issue.RelatedTo, [string]$Issue.Description) })
 				Add-ReleaseNoteTable $Document @('Known Issues (Related to)', 'Description') $IssueRows @(190, 291.89)
-				Add-ReleaseNoteParagraph $Document '4.  Data Migration' $true
-				$MigrationRows = @(foreach ($Migration in $DataMigration) { ,@([string]$Migration.EntityName, [string]$Migration.ChangeDescription) })
+				Add-ReleaseNoteParagraph $Document '5.  Data Migration' $true
+				# Auto-derived rows: any changeset that touches a Data Entity object contributes one row
+				# per entity, regardless of the linked work item's type/iteration/check-in status —
+				# alongside any manually supplied entries.
+				$AutoMigrationRows = @(
+					foreach ($Line in $RunLines) {
+						if ([string]::IsNullOrWhiteSpace([string]$Line.DataMigrationEntities)) { continue }
+						$Description = "#$($Line.ADOId) - $($Line.ADOTitle)"
+						foreach ($Entity in (([string]$Line.DataMigrationEntities) -split ',\s*' | Where-Object { $_ })) {
+							[PSCustomObject]@{ EntityName = $Entity; ChangeDescription = $Description }
+						}
+					}
+				)
+				$AllMigrations = @(@($DataMigration) + $AutoMigrationRows | Sort-Object EntityName, ChangeDescription -Unique)
+				$MigrationRows = @(foreach ($Migration in $AllMigrations) { ,@([string]$Migration.EntityName, [string]$Migration.ChangeDescription) })
 				Add-ReleaseNoteTable $Document @('Entity Name', 'Change description') $MigrationRows @(190, 291.89)
-				$Name = ([string]$Run.PipelineName -replace '[\\/:*?"<>|\s-]+', '_' -replace '_+', '_' -replace '^_+|_+$', '')
+				if ($AutoMigrationRows.Count -eq 0) {
+					$ChangesetCount = @($RunLines | Select-Object -Unique TargetBranchChangesetId).Count
+					Write-Host "No Data Migration entities auto-detected for pipeline $($Group.Name): checked $ChangesetCount changeset(s), none touched a 'Data Entities'/'AxDataEntityView' file." -ForegroundColor DarkGray
+				}
+				$Name = ([string]$Group.Name -replace '[\\/:*?"<>|\s-]+', '_' -replace '_+', '_' -replace '^_+|_+$', '')
 				$Name = $Name.Substring(0, [Math]::Min(80, $Name.Length))
 				$Path = Join-Path (Split-Path $PathBase -Parent) "${Name}_RelNotes_${FileTimestamp}.docx"
 				$Document.SaveAs2($Path, 12)
@@ -1354,14 +1846,26 @@ $BaseUrl = 'https://dev.azure.com/' + [uri]::EscapeDataString($Organization) + '
 
 $SelectionMode = $SelectPipelines -or $PipelineNames.Count -gt 0
 $Overview = $null
-$ReleaseNoteStage = 'retrieving and selecting pipelines'
+$ReleaseNoteStage = 'retrieving and selecting a pipeline'
 if ($SelectionMode) {
 	Write-Host 'Retrieving the current pipeline list from Azure DevOps...' -ForegroundColor Cyan
 	$Definitions = @(Get-AdoPipelineDefinitions -BaseUrl $BaseUrl -Headers $Headers)
-	$SelectedPipelines = @(Select-AdoPipelineDefinitions -Definitions $Definitions -Names $PipelineNames)
-	if ($SelectedPipelines.Count -eq 0) { Write-Host 'No pipelines selected; no report generated.' -ForegroundColor Yellow; return }
-	$ReleaseNoteStage = 'retrieving selected pipeline runs'
-	$Overview = Get-SelectedPipelineOverview -Pipelines $SelectedPipelines -BaseUrl $BaseUrl -Headers $Headers -TimeZone $TimeZone -RunCount $RunCount
+	if ($PipelineNames.Count -gt 0) {
+		$SelectedPipeline = Select-AdoPipelineDefinition -Definitions $Definitions -Names $PipelineNames
+		if (!$SelectedPipeline) { Write-Host 'No pipeline selected; no report generated.' -ForegroundColor Yellow; return }
+		$ReleaseNoteStage = 'retrieving and selecting successful runs for the selected pipeline'
+		Write-Host "Retrieving the last $RunLookupCount successful runs for '$($SelectedPipeline.name)'..." -ForegroundColor Cyan
+		$SelectedRuns = @(Select-AdoPipelineRuns -Pipeline $SelectedPipeline -BaseUrl $BaseUrl -Headers $Headers -TimeZone $TimeZone -RunLookupCount $RunLookupCount)
+	}
+	else {
+		$ReleaseNoteStage = 'selecting a pipeline and its successful runs'
+		$Selection = Select-AdoPipelineAndRuns -Definitions $Definitions -BaseUrl $BaseUrl -Headers $Headers -TimeZone $TimeZone -RunLookupCount $RunLookupCount
+		if (!$Selection) { Write-Host 'No pipeline/runs selected; no report generated.' -ForegroundColor Yellow; return }
+		$SelectedPipeline = $Selection.Pipeline
+		$SelectedRuns = @($Selection.Runs)
+	}
+	if ($SelectedRuns.Count -eq 0) { Write-Host 'No runs selected; no report generated.' -ForegroundColor Yellow; return }
+	$Overview = Get-SelectedRunsOverview -Runs $SelectedRuns -TimeZone $TimeZone
 	$Report = $Overview.SuccessfulRuns
 }
 else {
@@ -1418,9 +1922,25 @@ $ReleaseNoteStage = "exporting $ReportFormat report"
 Write-Host "Exporting $ReportFormat report..." -ForegroundColor Cyan
 $ReportPaths = @(Export-PipelineChangesReport -HeaderRows $ChangeReport.Headers -Lines $ChangeReport.Lines -PathBase $PathBase -Format $ReportFormat)
 foreach ($ReportPath in $ReportPaths) { Write-Host "Report saved: $ReportPath" -ForegroundColor Green }
+$AllKnownIssues = $KnownIssues
+$Prerequisites = @()
+if (!$SkipSharePointLookup) {
+	$ReleaseNoteStage = 'retrieving Known issues / Prerequisites from SharePoint'
+	Write-Host "Looking up Known issues and Prerequisites in SharePoint list '$SharePointListName' for the selected changesets..." -ForegroundColor Cyan
+	try {
+		$SelectedChangesetIds = @($ChangeReport.Lines | ForEach-Object { $_.TargetBranchChangesetId; $_.SourceBranchChangesetId } | Where-Object { $_ } | Select-Object -Unique)
+		$SharePointNotes = Get-ChangesetSharePointNotes -ChangesetIds $SelectedChangesetIds -SiteUrl $SharePointSiteUrl -ListName $SharePointListName -TenantId $SharePointTenantId -ChangesetField $SharePointChangesetField -KnownIssuesFieldName $SharePointKnownIssuesField -PrerequisitesFieldName $SharePointPrerequisitesField -Api $SharePointApi
+		$AllKnownIssues = @($KnownIssues) + @($SharePointNotes.KnownIssues)
+		$Prerequisites = @($SharePointNotes.Prerequisites)
+		Write-Host "SharePoint Known issues found: $($SharePointNotes.KnownIssues.Count); Prerequisites found: $($Prerequisites.Count)" -ForegroundColor Green
+	}
+	catch {
+		Write-Warning "SharePoint Known issues / Prerequisites lookup failed; continuing without them: $($_.Exception.Message)"
+	}
+}
 $ReleaseNoteStage = 'exporting Word release notes (Microsoft Word desktop required)'
 Write-Host 'Exporting Word release notes...' -ForegroundColor Cyan
-$WordPaths = @(Export-WordReleaseNotes -Runs $Report -HeaderRows $ChangeReport.Headers -Lines $ChangeReport.Lines -PathBase $PathBase -FileTimestamp $FileTimestamp -Title $ReleaseNoteTitle -PreparedBy $PreparedBy -EnvironmentUrls $EnvironmentUrls -KnownIssues $KnownIssues -DataMigration $DataMigration)
+$WordPaths = @(Export-WordReleaseNotes -Runs $Report -HeaderRows $ChangeReport.Headers -Lines $ChangeReport.Lines -PathBase $PathBase -FileTimestamp $FileTimestamp -Title $ReleaseNoteTitle -PreparedBy $PreparedBy -EnvironmentUrls $EnvironmentUrls -KnownIssues $AllKnownIssues -Prerequisites $Prerequisites -DataMigration $DataMigration)
 $ReleaseNoteStage = 'displaying report summary'
 if ($SelectionMode) { $ChangeReport.Headers | Format-Table PipelineName, LastSuccessfulBuildNumber, LastSuccessfulRunStatus, LastSuccessfulRunResult, ChangeCount -AutoSize }
 else { $ChangeReport.Headers | Format-Table PipelineName, BuildNumber, LastRun, Status, Result, ChangeCount -AutoSize }

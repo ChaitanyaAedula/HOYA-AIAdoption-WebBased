@@ -5,7 +5,14 @@ interface ProviderDef {
   id: string;
   name: string;
   blurb: string;
-  fields: Array<{ key: keyof ConfigMap; label: string; placeholder?: string; type?: string; hint?: string }>;
+  fields: Array<{
+    key: keyof ConfigMap;
+    label: string;
+    placeholder?: string;
+    type?: string;
+    hint?: string;
+    select?: boolean;
+  }>;
 }
 
 const PROVIDERS: ProviderDef[] = [
@@ -15,7 +22,12 @@ const PROVIDERS: ProviderDef[] = [
     blurb: "GitHub Copilot via the local VS Code bridge (default, no API key).",
     fields: [
       { key: "COPILOT_BRIDGE_URL", label: "Bridge URL", placeholder: "http://127.0.0.1:3131" },
-      { key: "COPILOT_BRIDGE_MODEL_FAMILY", label: "Model family (optional)", placeholder: "gpt-4o" },
+      {
+        key: "COPILOT_BRIDGE_MODEL_FAMILY",
+        label: "Default LLM model",
+        select: true,
+        hint: "Used by the Copilot Bridge runner and the ADO Analyzers unless a run explicitly picks a different model.",
+      },
     ],
   },
   {
@@ -149,6 +161,12 @@ export function LLMSetup() {
 
   const active = PROVIDERS.find((p) => p.id === selectedProvider);
   const runnerById = (id: string) => runners.find((r) => r.id === id);
+  // Guarantee GPT-4o is always a selectable, pre-selected default for the Copilot Bridge's
+  // "Default LLM model" even if the bridge itself didn't report it (e.g. unreachable).
+  const bridgeModels = runnerById("copilot-bridge")?.models ?? [];
+  const defaultModelOptions = bridgeModels.some((m) => m.id === "gpt-4o")
+    ? bridgeModels
+    : [{ id: "gpt-4o", label: "GPT-4o" }, ...bridgeModels];
 
   return (
     <div className="page fade-in">
@@ -201,14 +219,28 @@ export function LLMSetup() {
             {active.fields.map((f) => (
               <div className="form-group" key={String(f.key)}>
                 <label className="form-label">{f.label}</label>
-                <input
-                  className="input"
-                  type={f.type ?? "text"}
-                  value={config[f.key] ?? ""}
-                  onChange={(e) => set(String(f.key), e.target.value)}
-                  placeholder={f.placeholder}
-                  spellCheck={false}
-                />
+                {f.select ? (
+                  <select
+                    className="input"
+                    value={config[f.key] || "gpt-4o"}
+                    onChange={(e) => set(String(f.key), e.target.value)}
+                  >
+                    {defaultModelOptions.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    className="input"
+                    type={f.type ?? "text"}
+                    value={config[f.key] ?? ""}
+                    onChange={(e) => set(String(f.key), e.target.value)}
+                    placeholder={f.placeholder}
+                    spellCheck={false}
+                  />
+                )}
                 {f.hint && <p className="hint">{f.hint}</p>}
               </div>
             ))}

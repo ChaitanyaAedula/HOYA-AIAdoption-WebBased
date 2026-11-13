@@ -145,6 +145,28 @@ npm run dev:client
 
 These ports must be available unless the applicable service configuration is changed.
 
+### Fixing "address already in use" errors
+
+If a service fails to start with an error such as `EADDRINUSE` or
+"address already in use," a previous process is still holding that port
+(commonly after a terminal was closed instead of stopped with **Ctrl+C**, or
+the Setup Page's **Stop** button was not used).
+
+From the tool folder, run:
+
+```powershell
+npm run stop:ports
+```
+
+This stops any process listening on the default ports (3030, 8080, 5173, and
+3131). To target a specific port instead, pass it as an argument:
+
+```powershell
+node .\scripts\stop-ports.js 8080
+```
+
+After the command reports that the port is free, start the service again.
+
 ## 3. Configure the AI provider
 
 On first use, open **LLM Settings** in the app:

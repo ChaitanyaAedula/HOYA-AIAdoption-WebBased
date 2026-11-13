@@ -5,10 +5,8 @@ import { useProjectContext } from "../components/ProjectContext";
 
 export function Dashboard() {
   const navigate = useNavigate();
-  const { workspacePath, setWorkspacePath } = useProjectContext();
+  const { workspacePath } = useProjectContext();
 
-  const [pathDraft, setPathDraft] = useState(workspacePath);
-  const [defaultRoot, setDefaultRoot] = useState("");
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -18,17 +16,6 @@ export function Dashboard() {
   const [newDesc, setNewDesc] = useState("");
   const [creating, setCreating] = useState(false);
   const [createErr, setCreateErr] = useState("");
-
-  useEffect(() => {
-    api
-      .health()
-      .then((h) => setDefaultRoot(h.defaultProjectsRoot ?? ""))
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    setPathDraft(workspacePath);
-  }, [workspacePath]);
 
   function loadProjects() {
     setLoading(true);
@@ -44,10 +31,6 @@ export function Dashboard() {
     loadProjects();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspacePath]);
-
-  function saveWorkspace() {
-    setWorkspacePath(pathDraft.trim());
-  }
 
   async function createProject(e: React.FormEvent) {
     e.preventDefault();
@@ -74,38 +57,6 @@ export function Dashboard() {
           <h1 className="page-title">Dashboard</h1>
           <p className="page-subtitle">Generate design documents from reference files and context.</p>
         </div>
-      </div>
-
-      {/* Workspace path banner */}
-      <div className="card workspace-banner">
-        <label className="form-label">Projects folder</label>
-        <div className="row">
-          <input
-            className="input"
-            value={pathDraft}
-            onChange={(e) => setPathDraft(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && saveWorkspace()}
-            placeholder={defaultRoot ? `Default: ${defaultRoot}` : "e.g. C:\\Users\\you\\projects"}
-            spellCheck={false}
-          />
-          <button className="btn btn-primary" onClick={saveWorkspace}>
-            Save
-          </button>
-          {defaultRoot && (
-            <button className="btn btn-ghost" onClick={() => setPathDraft(defaultRoot)} title="Use server default">
-              Use default
-            </button>
-          )}
-        </div>
-        <p className="hint">
-          Stored locally and sent as <code>X-Projects-Root</code> on every request.
-          {defaultRoot && (
-            <>
-              {" "}
-              Server default: <code>{defaultRoot}</code>
-            </>
-          )}
-        </p>
       </div>
 
       {/* New project */}

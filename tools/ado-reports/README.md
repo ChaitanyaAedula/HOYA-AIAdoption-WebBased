@@ -1,14 +1,15 @@
 # ADO report & analyzer scripts
 
-Scripts in this folder are run by the **Reports** page (sidebar → Reports) and the **Analyzers**
-page (sidebar → Analyzers) via `pwsh.exe`.
+Scripts in this folder are run by the **Reports**, **Status**, and **Analyzers**
+pages in the sidebar via `pwsh.exe`.
 
 Place these files here:
 
 | File | Purpose |
 |---|---|
 | `ado-config.ps1` | Azure sign-in (`Connect-AzAccount`), `$Organization`, `$Project` and `$Headers`; dot-sourced by the report and analyzer scripts |
-| `SIT-Test-Report.ps1` | Powers the **SIT Test Report** button (Reports page) → `Reports\SIT-Test-Report_<timestamp>.xlsx` |
+| `test-report.ps1` | Powers the **Test Report** button (Reports page) → `Reports\Test-Report_<timestamp>.xlsx`; opens a window to pick a test plan from Azure DevOps (required) |
+| `Daily-Status.ps1` | Powers **Daily Status** between Dashboard and Analyzers; refreshes four Excel-style worksheets from ADO |
 | `Auto-Release-Note.ps1` | Powers the **Release Notes** button (Reports page) → `Reports\<Pipeline>_<timestamp>.xlsx` and `Reports\<Pipeline>_RelNotes_<timestamp>.docx` |
 | `BusinessReqAnalyzer.ps1` | Powers the **Business Requirement Analyzer** button (Analyzers page); interactive Business Requirement fit-gap analysis; saves a Markdown report without changing ADO |
 | `defectAnalyser.ps1` | Generates the FUT/SIT defect workbook; assigns every bug a short generic Pattern, with at most 10 per phase |
@@ -22,7 +23,14 @@ page for download.
 Anything the script prints with `Write-Host` shows up in the page's live output terminal.
 
 Notes:
-- `Auto-Release-Note.ps1` opens a pipeline selection window (`Out-GridView`) on this machine; choose pipelines and click OK.
+- `Auto-Release-Note.ps1` opens one selection window on this machine with a pipeline dropdown and a
+  checkbox list of that pipeline's last 10 successful runs; the run list stays empty until a pipeline is
+  chosen. Both a pipeline and at least one run are required to continue. All selected runs are combined
+  into one Excel report and one Word release note.
+- `Auto-Release-Note.ps1` also looks up the selected changesets in the same SharePoint
+  `HOYA-ChangesetLibrary` list `Auto-Deployment-Note.ps1` uses, and adds their Known issues /
+  Prerequisites into the Word release note (sections 3 and 4). Use `-SkipSharePointLookup` to turn this
+  off; a lookup failure only logs a warning and the report still generates without it.
 - The Word release note needs Microsoft Word installed (`Word.Application`).
 - `BusinessReqAnalyzer.ps1` opens a requirement selection window and an AI-processing confirmation
   dialog on this machine; both must be run in an STA session, which is how the Analyzers page already
@@ -36,6 +44,105 @@ To add another report, add an entry to `REPORTS` in `server/src/routes/reports.t
 To add another analyzer, add an entry to `ANALYZERS` in `server/src/routes/analyzers.ts` and drop its script here.
 
 Prerequisites: `Install-Module Az.Accounts, ImportExcel -Scope CurrentUser`.
+
+### Daily Status dashboard
+
+Open **Daily Status** (between **Dashboard** and **Analyzers**) and select **Refresh**
+when you need updated ADO data. The bottom worksheet tabs are
+**TDS Tracker**, **Build Tracker**, **Status**, and **Mini Status**.
+The first two combine each original extract with its calculated tracker, ending
+with the calculated **Status** column; the four trailing task-marker fields are
+not displayed. The task-title lookups used by the summary sheets are unchanged. The hidden
+Excel validation sheet is not a report tab. Search and combine field/value filters
+at the top right; choices come from the full current worksheet, including calculated
+fields and blanks. The **Filter values** dropdown supports checkbox multi-selection:
+values within one field are combined with OR, while different fields and search
+are combined with AND. **All values** explicitly includes every value for that
+field, including new values after refresh, without removing other field filters.
+Unchecking an individual value while All values is selected keeps the other current
+values selected. **Clear selection** clears only the current field.
+Every sheet starts with no data rows displayed. Select filter values, choose
+**All values**, or enter a nonblank search to show rows; selecting a field alone
+does not show data. Clearing the last filter/search makes the sheet empty again.
+Filters and searches are independent per tab, retained when switching tabs, and
+remain applied after refresh. The snapshot is still loaded for filter choices,
+but data rows are not rendered until a filter or search is explicitly applied.
+**Hide filters** folds the controls out of the way to maximize the output;
+**Show filters** restores them without losing any selections.
+
+The Status page uses the full available width and height, with compact controls,
+sticky table headings, and bottom sheet tabs. Its sidebar starts collapsed; use
+the arrow at the top left to show or collapse it. **Expand worksheet** uses the
+entire browser content area while keeping filters and tabs visible; exit with
+**Exit expanded view** or Escape. Other pages keep their existing layout.
+Explanatory panels and refresh logs are hidden; failures remain visible and
+individual missing-input cells retain their warning tooltips.
+
+Build Tracker includes **FDSReviewGate_ADF** and **DevelopmentDetails_ADF** before
+its calculated columns. These two fields are fetched with the Build Tracker query
+and reused by work item ID in the summaries: Review Gate feeds
+Status and Mini Status, and Development Details feeds Mini Status's Remarks.
+There is no separate Design Extract tab. Its underlying query still determines the
+summary row scope/order and other base fields; it no longer fetches these two fields
+separately. An unmatched work item ID fails
+the refresh explicitly rather than mixing data from different items.
+
+All fetching, joins, and calculations live in `Daily-Status.ps1`. The API only runs
+that script and serves its JSON snapshot; the browser formats the resulting cells.
+No Excel installation or ImportExcel module is needed for this dashboard.
+It uses `ado-config.ps1` and the verified IDs of these saved queries in that project:
+
+- `Design(TDD) PBIs - Status Reporting`
+- `Design(Build) PBIs - Status Reporting`
+- `Build PBIs(Excl Integrations)`
+
+The query IDs are in `$queryDefinitions` in `Daily-Status.ps1`. If a query is recreated
+or the configured project changes, update its ID there. Looking up the verified IDs
+directly avoids traversing every unrelated saved-query folder on each refresh.
+
+The script resolves custom fields through ADO field metadata and retrieves all query
+IDs in batches of 200 using each query's `asOf` timestamp. Flat, one-hop, and tree
+queries are supported; linked query results include parents and tasks once each,
+in first-seen query order, matching the workbook's flat export. Rich-text ADO fields
+are displayed as decoded text with paragraph breaks, not HTML markup. It only reads ADO.
+Missing/inaccessible queries, ambiguous field names, inaccessible items, or API failures
+fail the refresh explicitly. A successful refresh atomically replaces
+`Reports\Daily-Status.json` (ignored by Git). Failed/stopped refreshes leave the last
+successful snapshot unchanged, with a failure message. The snapshot retains its
+original timestamp internally. A running refresh survives navigation while the server is running.
+
+Workbook calculation rules:
+
+- Actual completion is completed work / revised original estimate, with the workbook's
+  `IFERROR(...,0)` behavior for blank/zero estimates.
+- Expected completion uses inclusive `NETWORKDAYS` (Monday-Friday, no holiday list),
+  zero before the start and one after the target date. The calculation date defaults
+  to today in Singapore; the snapshot records that date.
+- Summary lookups use the text after `FDS_` and case-insensitive wildcard task-title
+  matching, returning the first matching query row as Excel does. Multiple matches
+  are recorded as warnings in the snapshot.
+- Completed FDS handover delay uses calendar-day actual-minus-planned finish.
+  Other completed stages have zero delay, matching the workbook. Incomplete stages
+  use `MAX(0, NETWORKDAYS(planned finish, today)-1)`.
+- As approved, Area Path comes from Design Extract instead of the broken `#REF!`,
+  and Build Status is always live instead of retaining the one manual override.
+  Missing dates, reversed date ranges, zero-weekday ranges, and unmatched tasks are
+  flagged, not turned into fictitious dates or an "On Track" result. No effort-based
+  bandwidth rule is invented: the workbook status compares expected vs actual work.
+
+Standalone:
+
+```powershell
+pwsh -NoProfile -File .\Daily-Status.ps1
+```
+
+For offline verification, pass `-SourceDataPath <snapshot.json> -AsOfDate 2026-11-13
+-OutputPath <result.json>`. The snapshot has `tds`, `build`, and `design` arrays of
+objects keyed by the original extract headers, with ISO calendar dates. Offline mode
+does not sign in or call ADO and is explicitly labeled in its output. Build rows
+referenced by Design Extract must include `FDSReviewGate_ADF` and
+`DevelopmentDetails_ADF` keys (null is allowed); these override any values supplied
+in the design array.
 
 ### Business requirement analysis
 

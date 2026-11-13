@@ -170,6 +170,13 @@ trap {
 }
 
 $script:LastProgressPercent = -1
+# Running token totals across every Copilot Bridge call (classification batches, pattern
+# consolidation per phase, and key-message synthesis), so the Analyzers page's Generations table
+# can show one combined usage figure for the whole run even though it's split into many calls.
+$script:AICallCount = 0
+$script:TotalPromptTokens = 0
+$script:TotalCompletionTokens = 0
+
 function Write-AnalyserProgress {
     param([Parameter(Mandatory)][string]$Status, [Parameter(Mandatory)][int]$Percent)
     $script:DefectAnalyserStage = $Status
@@ -411,6 +418,20 @@ function Invoke-CopilotBridgeChat {
     if ($result.error) { throw "Copilot Bridge reported an error: $($result.error)" }
     $content = [string]$result.choices[0].message.content
     if ([string]::IsNullOrWhiteSpace($content)) { throw 'Copilot Bridge returned an empty response.' }
+
+    # Report token usage for the Analyzers page's Generations table. Prefer the bridge's own usage
+    # figures when present; otherwise fall back to the same ~4-chars-per-token estimate the server's
+    # LLM executor uses, so numbers are comparable across every generation path in the app.
+    if ($result.usage -and $result.usage.total_tokens) {
+        $script:TotalPromptTokens += [int]$result.usage.prompt_tokens
+        $script:TotalCompletionTokens += [int]$result.usage.completion_tokens
+    }
+    else {
+        $script:TotalPromptTokens += [int][Math]::Ceiling(($SystemPrompt.Length + $UserContent.Length) / 4)
+        $script:TotalCompletionTokens += [int][Math]::Ceiling($content.Length / 4)
+    }
+    $script:AICallCount++
+
     return $content
 }
 
@@ -1262,3 +1283,18 @@ $p1Count = @($rows | Where-Object { $_.IsP1 }).Count
 $reopenedCount = @($rows | Where-Object { $_.Reopened }).Count
 Write-Host "`nSummary ($categoryLabelRaw, FUT+SIT only): $($rows.Count) total, $p1Count P1, $reopenedCount reopened." -ForegroundColor Green
 Write-Host "Wrote Analyzers\$outputFileName (FUT Bug Data, SIT Bug Data, FUT Bug Analysis, SIT Bug Analysis)." -ForegroundColor Green
+
+# Report combined token usage for the Analyzers page's Generations table. Only emitted when at
+# least one Copilot Bridge call actually happened (classification, pattern consolidation, or
+# key-message synthesis) — skipped entirely when -SkipClassification was passed.
+if ($script:AICallCount -gt 0) {
+    $generationInfo = [ordered]@{
+        title = "$categoryLabelRaw bug analysis ($($rows.Count) bugs)"
+        runner = 'copilot-bridge'
+        model = $Model
+        promptTokens = $script:TotalPromptTokens
+        completionTokens = $script:TotalCompletionTokens
+        totalTokens = $script:TotalPromptTokens + $script:TotalCompletionTokens
+    } | ConvertTo-Json -Compress
+    Write-Host "##AILITE-GENERATION##$generationInfo"
+}

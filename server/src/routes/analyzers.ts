@@ -2,14 +2,96 @@ import { Router } from "express";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 
-import { APP_ROOT, isFile, safeJoin } from "../lib/app-paths.js";
+import { APP_ROOT, isFile, safeJoin, projectsRoot } from "../lib/app-paths.js";
 import { startScriptRun } from "../lib/executor/script-executor.js";
+import type { RunDescriptor } from "../lib/executor/llm-executor.js";
+import { loadWorkspaceEnv, penv } from "../lib/workspace-env.js";
 
 export const analyzersRouter = Router();
 
 // Analyzer scripts live alongside the ADO report scripts. Any output they write goes to ./Analyzers.
 const SCRIPTS_DIR = join(APP_ROOT, "tools", "ado-reports");
 const ANALYZERS_DIR = join(SCRIPTS_DIR, "Analyzers");
+const GENERATIONS_LOG = join(ANALYZERS_DIR, ".generations.json");
+const GENERATIONS_LOG_MAX = 200;
+
+// Scripts that call an AI provider emit one line of the form
+// ##AILITE-GENERATION##{"title":...,"runner":...,"model":...,"promptTokens":...,"completionTokens":...,"totalTokens":...}
+// right before they finish, so the run's token usage can be recorded without the server having to
+// understand each script's own AI-calling logic.
+const GENERATION_SENTINEL = /^##AILITE-GENERATION##(.+)$/;
+
+interface AnalyzerGenerationEntry {
+  id: string;
+  title: string;
+  ts: string;
+  runner: string;
+  model: string | null;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  durationMs: number;
+  result: "completed" | "failed" | "stopped";
+}
+
+function attachAnalyzerGenerationLog(descriptor: RunDescriptor, label: string): void {
+  const startedAt = new Date(descriptor.startedAt).getTime();
+  descriptor.emitter.once("close", () => {
+    void (async () => {
+      const exitEv = [...descriptor.buffer].reverse().find((e) => e.kind === "exit");
+      const exitCode = exitEv?.code ?? descriptor.exitCode ?? null;
+      const result: AnalyzerGenerationEntry["result"] =
+        exitCode === 0 ? "completed" : exitCode === null ? "stopped" : "failed";
+
+      let title = label;
+      let runner = "powershell";
+      let model: string | null = null;
+      let promptTokens = 0, completionTokens = 0, totalTokens = 0;
+      for (const ev of descriptor.buffer) {
+        if (ev.kind !== "stdout" || !ev.data) continue;
+        const m = GENERATION_SENTINEL.exec(ev.data.trim());
+        if (!m) continue;
+        try {
+          const g = JSON.parse(m[1]) as {
+            title?: string; runner?: string; model?: string | null;
+            promptTokens?: number; completionTokens?: number; totalTokens?: number;
+          };
+          if (g.title) title = g.title;
+          if (g.runner) runner = g.runner;
+          if (g.model !== undefined) model = g.model;
+          promptTokens = g.promptTokens ?? 0;
+          completionTokens = g.completionTokens ?? 0;
+          totalTokens = g.totalTokens ?? 0;
+        } catch { /* ignore malformed sentinel */ }
+      }
+
+      const entry: AnalyzerGenerationEntry = {
+        id: descriptor.runId,
+        title,
+        ts: new Date().toISOString(),
+        runner,
+        model,
+        promptTokens,
+        completionTokens,
+        totalTokens,
+        durationMs: Date.now() - startedAt,
+        result,
+      };
+
+      let existing: { entries: AnalyzerGenerationEntry[] } = { entries: [] };
+      try {
+        existing = JSON.parse(await fs.readFile(GENERATIONS_LOG, "utf-8")) as { entries: AnalyzerGenerationEntry[] };
+        if (!Array.isArray(existing.entries)) existing.entries = [];
+      } catch { /* new log */ }
+      existing.entries.push(entry);
+      if (existing.entries.length > GENERATIONS_LOG_MAX) existing.entries = existing.entries.slice(-GENERATIONS_LOG_MAX);
+      try {
+        await fs.mkdir(ANALYZERS_DIR, { recursive: true });
+        await fs.writeFile(GENERATIONS_LOG, JSON.stringify(existing, null, 2), "utf-8");
+      } catch { /* best-effort */ }
+    })();
+  });
+}
 
 interface AnalyzerDef {
   id: string;
@@ -24,14 +106,14 @@ const ANALYZERS: AnalyzerDef[] = [
     id: "business-req-analyzer",
     label: "Business Requirement Analyzer",
     description:
-      "Pick a Business Requirement from Azure DevOps and get an AI fit/gap, workaround and WRICEF complexity analysis.",
+      "Pick a Business Requirement and get an AI fit/gap, workaround and WRICEF complexity assessment.",
     script: "BusinessReqAnalyzer.ps1",
   },
   {
     id: "defect-analyzer",
     label: "Defect Analyzer",
     description:
-      "Analyze FUT and SIT bugs from Azure DevOps and generate an Excel workbook with phase dashboards, charts and pivot tables.",
+      "Scan FUT/SIT defects and get an Excel workbook with dashboards, trend charts and pivot tables.",
     script: "defectAnalyser.ps1",
   },
 ];
@@ -65,7 +147,8 @@ analyzersRouter.get("/", async (_req, res) => {
 });
 
 analyzersRouter.post("/run", (req, res) => {
-  const def = ANALYZERS.find((a) => a.id === (req.body as { analyzerId?: string })?.analyzerId);
+  const body = req.body as { analyzerId?: string; model?: string };
+  const def = ANALYZERS.find((a) => a.id === body?.analyzerId);
   if (!def) {
     res.status(400).json({ error: "Unknown analyzer." });
     return;
@@ -75,8 +158,24 @@ analyzersRouter.post("/run", (req, res) => {
     res.status(404).json({ error: `Script not found: ${scriptPath}` });
     return;
   }
-  const run = startScriptRun({ scriptPath, cwd: SCRIPTS_DIR });
+  // Both analyzer scripts accept an optional -Model override (default gpt-4o). An explicit
+  // request model wins; otherwise fall back to the "Default LLM model" set on the LLM Settings
+  // page (COPILOT_BRIDGE_MODEL_FAMILY), and finally to the script's own built-in default.
+  const settings = loadWorkspaceEnv(projectsRoot(res.locals.projectsRoot as string | undefined));
+  const model = body.model?.trim() || penv("COPILOT_BRIDGE_MODEL_FAMILY", settings)?.trim();
+  const args = model ? ["-Model", model] : [];
+  const run = startScriptRun({ scriptPath, cwd: SCRIPTS_DIR, args });
+  attachAnalyzerGenerationLog(run, def.label);
   res.json({ runId: run.runId, startedAt: run.startedAt });
+});
+
+analyzersRouter.get("/generations", async (_req, res) => {
+  try {
+    const raw = JSON.parse(await fs.readFile(GENERATIONS_LOG, "utf-8")) as { entries: AnalyzerGenerationEntry[] };
+    res.json({ entries: Array.isArray(raw.entries) ? raw.entries : [] });
+  } catch {
+    res.json({ entries: [] });
+  }
 });
 
 analyzersRouter.get("/files/:name", (req, res) => {

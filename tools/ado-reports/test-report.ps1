@@ -1,5 +1,5 @@
 # ============================================================
-# SCRIPT: SIT-Test-Report.ps1
+# SCRIPT: test-report.ps1
 # ============================================================
 
 # ============================================================
@@ -12,8 +12,6 @@
 # ============================================================
 # 2. CONFIGURATION
 # ============================================================
-
-$PlanName = "SIT Test Plan"
 
 $ApiVersion = "7.1"
 
@@ -53,7 +51,7 @@ if (!(Test-Path $ReportsFolder)) {
 
 $OutputFile = Join-Path `
     $ReportsFolder `
-    "SIT-Test-Report_$ReportTimestamp.xlsx"
+    "Test-Report_$ReportTimestamp.xlsx"
 
 $TempFile = "$OutputFile.tmp.xlsx"
 
@@ -626,97 +624,67 @@ function Get-Cycle1E2EProgressData {
         [array]$Cycle1Rows
     )
 
-    $ProgressRows = @()
+    # Single pass over the rows, grouping and counting per Level2 suite at once — the previous
+    # version re-scanned the full row collection once per suite label just to build the group, then
+    # four more times per label (Passed/Failed/Blocked/NotApplicable), an O(labels x rows) cost.
+    $Counts = [ordered]@{}
 
-    $Level2Suites = @(
-        $Cycle1Rows |
-        ForEach-Object {
+    foreach ($Row in $Cycle1Rows) {
 
-            if (
-                [string]::IsNullOrWhiteSpace(
-                    [string]$_.TestSuiteLevel2
-                )
-            ) {
+        $Level2 =
+            if ([string]::IsNullOrWhiteSpace([string]$Row.TestSuiteLevel2)) {
                 "Unassigned"
             }
             else {
-                [string]$_.TestSuiteLevel2
+                [string]$Row.TestSuiteLevel2
             }
-        } |
-        Sort-Object -Unique
-    )
 
-    foreach ($Level2Suite in $Level2Suites) {
-
-        $SuiteRows = @(
-            $Cycle1Rows |
-            Where-Object {
-
-                $RowLevel2 =
-                    if (
-                        [string]::IsNullOrWhiteSpace(
-                            [string]$_.TestSuiteLevel2
-                        )
-                    ) {
-                        "Unassigned"
-                    }
-                    else {
-                        [string]$_.TestSuiteLevel2
-                    }
-
-                $RowLevel2 -eq $Level2Suite
+        if (!$Counts.Contains($Level2)) {
+            $Counts[$Level2] = [ordered]@{
+                Total         = 0
+                Passed        = 0
+                Failed        = 0
+                Blocked       = 0
+                NotApplicable = 0
             }
-        )
-
-        $Total = $SuiteRows.Count
-
-        $Passed = @(
-            $SuiteRows |
-            Where-Object {
-                (Get-NormalizedExecutionStatus $_.ExecutionStatus) -eq "passed"
-            }
-        ).Count
-
-        $Failed = @(
-            $SuiteRows |
-            Where-Object {
-                (Get-NormalizedExecutionStatus $_.ExecutionStatus) -eq "failed"
-            }
-        ).Count
-
-        $Blocked = @(
-            $SuiteRows |
-            Where-Object {
-                (Get-NormalizedExecutionStatus $_.ExecutionStatus) -eq "blocked"
-            }
-        ).Count
-
-        $NotApplicable = @(
-            $SuiteRows |
-            Where-Object {
-                Test-NotApplicableStatus $_.ExecutionStatus
-            }
-        ).Count
-
-        $Executed =
-            $Passed +
-            $Failed +
-            $Blocked +
-            $NotApplicable
-
-        $ProgressRows += [PSCustomObject][ordered]@{
-            E2EProcessLevel2 = $Level2Suite
-            Total            = $Total
-            Executed         = $Executed
-            Passed           = $Passed
-            Failed           = $Failed
-            Blocked          = $Blocked
-            NotApplicable    = $NotApplicable
-            Pending          = $Total - $Executed
         }
+
+        $Bucket = $Counts[$Level2]
+        $Bucket.Total++
+
+        switch (Get-NormalizedExecutionStatus $Row.ExecutionStatus) {
+            "passed"  { $Bucket.Passed++ }
+            "failed"  { $Bucket.Failed++ }
+            "blocked" { $Bucket.Blocked++ }
+        }
+        if (Test-NotApplicableStatus $Row.ExecutionStatus) { $Bucket.NotApplicable++ }
     }
 
-    return $ProgressRows
+    $ProgressRows = [System.Collections.Generic.List[object]]::new()
+
+    foreach ($Level2Suite in ($Counts.Keys | Sort-Object)) {
+
+        $Bucket = $Counts[$Level2Suite]
+
+        $Executed =
+            $Bucket.Passed +
+            $Bucket.Failed +
+            $Bucket.Blocked +
+            $Bucket.NotApplicable
+
+        $ProgressRows.Add([PSCustomObject][ordered]@{
+            E2EProcessLevel2 = $Level2Suite
+            Total            = $Bucket.Total
+            Executed         = $Executed
+            Passed           = $Bucket.Passed
+            Failed           = $Bucket.Failed
+            Blocked          = $Bucket.Blocked
+            NotApplicable    = $Bucket.NotApplicable
+            Pending          = $Bucket.Total - $Executed
+        })
+    }
+
+    return $ProgressRows.ToArray()
 }
 
 
@@ -898,7 +866,7 @@ function Set-SuiteProgressFormulas {
 
         if ($IsArea) { $Sheet.Cells["A2:L2"].Clear() }
         $Sheet.ConditionalFormatting.RemoveAll()
-        $Sheet.Cells["A1"].Value = "SIT - $SheetName"
+        $Sheet.Cells["A1"].Value = "$SheetName"
         $Sheet.Cells["A3"].Value = "Test Suite:"
         $Sheet.Cells["B3"].Value = "All"
         $Sheet.Row(3).Height = 20
@@ -1270,7 +1238,111 @@ $BaseUrl =
 # 22. GET TEST PLAN
 # ============================================================
 
-Write-Host "`nRetrieving test plan..." -ForegroundColor Cyan
+# Opens a dropdown of the test plans found in Azure DevOps and requires the user to pick one before
+# the report can be generated; same WPF selection-window technique as Auto-Release-Note.ps1's pipeline
+# picker (Select-AdoPipelineAndRuns), just a single mandatory ComboBox instead of a pipeline+runs grid.
+function Select-AdoTestPlan {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][array]$Plans
+    )
+
+    if ($Plans.Count -eq 0) { return $null }
+
+    Add-Type -AssemblyName PresentationFramework
+    [xml]$Xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Select a test plan" Width="460" SizeToContent="Height"
+        ResizeMode="NoResize" WindowStartupLocation="CenterScreen" Topmost="True"
+        Background="#F4F5F8" FontFamily="Segoe UI" FontSize="13">
+  <Window.Resources>
+    <Style TargetType="ComboBox">
+      <Setter Property="Height" Value="34" />
+      <Setter Property="Padding" Value="10,6" />
+      <Setter Property="Background" Value="White" />
+      <Setter Property="BorderBrush" Value="#D7D9E0" />
+    </Style>
+    <Style TargetType="Button">
+      <Setter Property="Height" Value="36" />
+      <Setter Property="Padding" Value="18,0" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bg" Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                    CornerRadius="6">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bg" Property="Opacity" Value="0.9" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="#6366F1" />
+      <Setter Property="BorderBrush" Value="#6366F1" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="White" />
+      <Setter Property="BorderBrush" Value="#D7D9E0" />
+      <Setter Property="Foreground" Value="#2B2D3A" />
+    </Style>
+  </Window.Resources>
+  <Border Background="White" Margin="14" CornerRadius="8" BorderBrush="#E4E6EC" BorderThickness="1">
+    <DockPanel Margin="24">
+      <StackPanel DockPanel.Dock="Top">
+        <TextBlock Text="Select a test plan" FontSize="16" FontWeight="SemiBold" Foreground="#1F2130" Margin="0,0,0,4" />
+        <TextBlock Text="Pick the Azure DevOps test plan to generate this report for." Foreground="#6B6E7E" Margin="0,0,0,18" TextWrapping="Wrap" />
+        <TextBlock Text="Test plan" FontWeight="SemiBold" Foreground="#1F2130" Margin="0,0,0,6" />
+        <ComboBox Name="Plans" DisplayMemberPath="Label" MaxDropDownHeight="400" />
+      </StackPanel>
+      <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
+        <Button Name="CancelButton" Content="Cancel" Width="96" Margin="0,0,10,0" IsCancel="True" Style="{StaticResource SecondaryButton}" />
+        <Button Name="SelectButton" Content="Generate" Width="110" Style="{StaticResource PrimaryButton}" />
+      </StackPanel>
+    </DockPanel>
+  </Border>
+</Window>
+'@
+    $Reader = New-Object System.Xml.XmlNodeReader $Xaml
+    $Window = [Windows.Markup.XamlReader]::Load($Reader)
+    $Combo = $Window.FindName('Plans')
+    $Button = $Window.FindName('SelectButton')
+
+    $Combo.ItemsSource = @(
+        $Plans |
+        Sort-Object { [string](Get-ObjectValue $_ 'name') } |
+        ForEach-Object {
+            [PSCustomObject]@{
+                Label = "$(Get-ObjectValue $_ 'name') (ID $(Get-ObjectValue $_ 'id'))"
+                Plan  = $_
+            }
+        }
+    )
+
+    $Button.Add_Click({
+        if (!$Combo.SelectedItem) {
+            [Windows.MessageBox]::Show($Window, 'Select a test plan before generating the report.', 'Test plan required', 'OK', 'Warning') | Out-Null
+            return
+        }
+        $Window.DialogResult = $true
+    }.GetNewClosure())
+    # Spawned from a background Node process, this window can otherwise open behind other windows
+    # without focus, looking "hung" even though it is just waiting for input the user cannot see.
+    $Window.Add_Loaded({ $Window.Activate() }.GetNewClosure())
+
+    if ($Window.ShowDialog() -ne $true) { return $null }
+    return $Combo.SelectedItem.Plan
+}
+
+Write-Host "`nRetrieving test plans..." -ForegroundColor Cyan
 
 $PlansUrl =
     "$BaseUrl/_apis/testplan/plans?api-version=$ApiVersion"
@@ -1281,17 +1353,19 @@ $PlansResponse =
 $Plans =
     Get-Collection -ResponseData $PlansResponse.Data
 
-$SelectedPlan = @(
-    $Plans |
-    Where-Object {
-        (Get-ObjectValue $_ "name") -eq $PlanName
-    }
-)
-
-if ($SelectedPlan.Count -ne 1) {
-    throw "Expected exactly one test plan named '$PlanName'. Found $($SelectedPlan.Count)."
+if ($Plans.Count -eq 0) {
+    throw "No test plans were found in Azure DevOps project '$Project'."
 }
 
+Write-Host "Select a test plan from the dropdown window..." -ForegroundColor Cyan
+
+$ChosenPlan = Select-AdoTestPlan -Plans $Plans
+
+if (!$ChosenPlan) {
+    throw "Test plan selection is required; no test plan was chosen."
+}
+
+$SelectedPlan = @($ChosenPlan)
 $PlanId = [int](Get-ObjectValue $SelectedPlan[0] "id")
 $SelectedPlanName = [string](Get-ObjectValue $SelectedPlan[0] "name")
 
@@ -1547,7 +1621,8 @@ foreach ($RootSuite in $RootSuites) {
 
     # BUILD REPORT DATA
 
-    $ReportRows = @()
+    # List[object] avoids PowerShell's O(n^2) array-append cost when there are many test points.
+    $ReportRowList = [System.Collections.Generic.List[object]]::new()
 
     foreach ($Point in $AllTestPoints) {
 
@@ -1715,7 +1790,7 @@ foreach ($RootSuite in $RootSuites) {
         }
 
 
-        $ReportRows += [PSCustomObject][ordered]@{
+        $ReportRowList.Add([PSCustomObject][ordered]@{
 
             TestPlanName            = [string]$SelectedPlanName
             ParentTestSuite         = [string]$ParentTestSuiteName
@@ -1730,9 +1805,10 @@ foreach ($RootSuite in $RootSuites) {
             ExecutionStatus         = [string]$ExecutionStatus
             LastResultExecutionDate = [string]$LastResultExecutionDate
             ExecutedBy              = [string]$ExecutedBy
-        }
+        })
     }
 
+    $ReportRows = $ReportRowList.ToArray()
     $ReportsBySuite[[string]$RootSuiteId] = $ReportRows
 
     Write-Host `
@@ -1776,44 +1852,24 @@ $Cycle1E2EProgressRows =
 # 29. CALCULATE TOTALS
 # ============================================================
 
-$Cycle1TotalPlanned = @(
-    $Cycle1Rows |
-    Where-Object {
+# Single pass: the previous version scanned $Cycle1Rows three times, recomputing
+# ConvertTo-ReportDate/Get-ValidExecutionDate for the same rows more than once.
+$Cycle1TotalPlanned = 0
+$Cycle1TotalExecuted = 0
+$Cycle1TotalToBeExecuted = 0
 
-        $TargetDate =
-            ConvertTo-ReportDate $_.TargetDate
+foreach ($Row in $Cycle1Rows) {
 
-        $null -ne $TargetDate
-    }
-).Count
+    $HasTargetDate =
+        $null -ne (ConvertTo-ReportDate $Row.TargetDate)
 
+    $HasExecutionDate =
+        $null -ne (Get-ValidExecutionDate $Row)
 
-$Cycle1TotalExecuted = @(
-    $Cycle1Rows |
-    Where-Object {
-
-        $ExecutionDate =
-            Get-ValidExecutionDate $_
-
-        $null -ne $ExecutionDate
-    }
-).Count
-
-
-$Cycle1TotalToBeExecuted = @(
-    $Cycle1Rows |
-    Where-Object {
-
-        $TargetDate =
-            ConvertTo-ReportDate $_.TargetDate
-
-        $ExecutionDate =
-            Get-ValidExecutionDate $_
-
-        $null -ne $TargetDate -and
-        $null -eq $ExecutionDate
-    }
-).Count
+    if ($HasTargetDate) { $Cycle1TotalPlanned++ }
+    if ($HasExecutionDate) { $Cycle1TotalExecuted++ }
+    if ($HasTargetDate -and -not $HasExecutionDate) { $Cycle1TotalToBeExecuted++ }
+}
 
 
 $Cycle1ProgressPercentage = 0
@@ -1980,7 +2036,7 @@ try {
         $OverallWorksheet.Cells["A1:K1"].Merge = $true
 
         $OverallWorksheet.Cells["A1"].Value =
-            "SIT Cycle 1 - Overall Progress View"
+            "Cycle 1 - Overall Progress View"
 
         $OverallWorksheet.Cells["A1:K1"].Style.Fill.PatternType =
             "Solid"
@@ -2665,7 +2721,7 @@ try {
 
         $E2EWorksheet.Cells["A1:H1"].Merge = $true
         $E2EWorksheet.Cells["A1"].Value =
-            "SIT Execution Status by E2E Process (L1)"
+            "Execution Status by E2E Process (L1)"
 
         $E2EWorksheet.Cells["A1:H1"].Style.Fill.PatternType = "Solid"
         $E2EWorksheet.Cells["A1:H1"].Style.Fill.BackgroundColor.SetColor(
@@ -2892,7 +2948,7 @@ Move-Item `
 
 Write-Host ""
 Write-Host "==================================================" -ForegroundColor Green
-Write-Host "SIT TEST REPORT GENERATED SUCCESSFULLY" -ForegroundColor Green
+Write-Host "TEST REPORT GENERATED SUCCESSFULLY" -ForegroundColor Green
 Write-Host "==================================================" -ForegroundColor Green
 
 Write-Host ""
