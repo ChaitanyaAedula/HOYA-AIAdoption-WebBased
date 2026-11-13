@@ -95,8 +95,8 @@ export function Analyzers() {
 
       <div className="alert alert--info">
         Uses your Azure sign-in (<code>Connect-AzAccount</code>). If no session exists, a sign-in window opens on this
-        machine the first time an analyzer runs. The Business Requirement Analyzer also opens a requirement
-        selection window and an AI-processing confirmation on this machine.
+        machine the first time an analyzer runs. Some analyzers may open selection or AI-processing confirmation
+        windows on this machine.
       </div>
 
       <div className="cards-grid">

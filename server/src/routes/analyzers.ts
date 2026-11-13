@@ -27,6 +27,13 @@ const ANALYZERS: AnalyzerDef[] = [
       "Pick a Business Requirement from Azure DevOps and get an AI fit/gap, workaround and WRICEF complexity analysis.",
     script: "BusinessReqAnalyzer.ps1",
   },
+  {
+    id: "defect-analyzer",
+    label: "Defect Analyzer",
+    description:
+      "Analyze FUT and SIT bugs from Azure DevOps and generate an Excel workbook with phase dashboards, charts and pivot tables.",
+    script: "defectAnalyser.ps1",
+  },
 ];
 
 // Analyzer scripts save their findings as Markdown (.md) so they can be downloaded, previewed, and
