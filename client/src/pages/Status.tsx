@@ -2,6 +2,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type StatusColumn, type StatusResponse } from "../api/client";
 
 type ValueFilter = "all" | string[];
+type TextFilterOperator = "contains" | "doesNotContain" | "beginsWith" | "doesNotBeginWith" | "endsWith" | "doesNotEndWith" | "equals" | "doesNotEqual";
+type TextFilter = { operator: TextFilterOperator; value: string };
+
+const textFilterOperators: Array<{ value: TextFilterOperator; label: string }> = [
+  { value: "contains", label: "Contains" },
+  { value: "doesNotContain", label: "Does not contain" },
+  { value: "beginsWith", label: "Begins with" },
+  { value: "doesNotBeginWith", label: "Does not begin with" },
+  { value: "endsWith", label: "Ends with" },
+  { value: "doesNotEndWith", label: "Does not end with" },
+  { value: "equals", label: "Equals" },
+  { value: "doesNotEqual", label: "Does not equal" },
+];
 
 function displayValue(value: string | number | null | undefined, column: StatusColumn): string {
   if (value === null || value === undefined || value === "") return "";
@@ -11,10 +24,26 @@ function displayValue(value: string | number | null | undefined, column: StatusC
   return String(value);
 }
 
+function matchesTextFilter(value: string, filter: TextFilter): boolean {
+  const text = value.toLocaleLowerCase();
+  const term = filter.value.trim().toLocaleLowerCase();
+  switch (filter.operator) {
+    case "contains": return text.includes(term);
+    case "doesNotContain": return !text.includes(term);
+    case "beginsWith": return text.startsWith(term);
+    case "doesNotBeginWith": return !text.startsWith(term);
+    case "endsWith": return text.endsWith(term);
+    case "doesNotEndWith": return !text.endsWith(term);
+    case "equals": return text === term;
+    case "doesNotEqual": return text !== term;
+  }
+}
+
 export function Status() {
   const [data, setData] = useState<StatusResponse>({ report: null, run: null });
   const [activeId, setActiveId] = useState("tds");
   const [filters, setFilters] = useState<Record<string, Record<string, ValueFilter>>>({});
+  const [textFilters, setTextFilters] = useState<Record<string, Record<string, TextFilter>>>({});
   const [filterColumns, setFilterColumns] = useState<Record<string, string>>({});
   const [searches, setSearches] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState(false);
@@ -28,8 +57,10 @@ export function Status() {
   const sheet = data.report?.sheets.find((item) => item.id === activeId);
   const running = !!data.run && !data.run.endedAt;
   const activeFilters = filters[activeId] ?? {};
+  const activeTextFilters = textFilters[activeId] ?? {};
   const search = searches[activeId] ?? "";
-  const hasFilter = Object.keys(activeFilters).length > 0 || search.trim().length > 0;
+  const hasFilter = Object.keys(activeFilters).length > 0 ||
+    Object.values(activeTextFilters).some((filter) => filter.value.trim().length > 0) || search.trim().length > 0;
 
   async function load() {
     if (loadingRef.current) return;
@@ -123,8 +154,28 @@ export function Status() {
     });
   }
 
+  function setTextFilter(key: string, update: Partial<TextFilter>) {
+    setTextFilters((previous) => {
+      const next = { ...previous[activeId] };
+      next[key] = {
+        operator: update.operator ?? next[key]?.operator ?? "contains",
+        value: update.value ?? next[key]?.value ?? "",
+      };
+      return { ...previous, [activeId]: next };
+    });
+  }
+
+  function clearTextFilter(key: string) {
+    setTextFilters((previous) => {
+      const next = { ...previous[activeId] };
+      delete next[key];
+      return { ...previous, [activeId]: next };
+    });
+  }
+
   const selectedColumn = sheet?.columns.find((column) => column.key === filterColumns[activeId]) ?? sheet?.columns[0];
   const selectedValues = selectedColumn ? activeFilters[selectedColumn.key] : undefined;
+  const selectedTextFilter = selectedColumn ? activeTextFilters[selectedColumn.key] : undefined;
   useEffect(() => {
     if (valuesMenuRef.current) valuesMenuRef.current.open = false;
   }, [activeId, selectedColumn?.key]);
@@ -139,9 +190,13 @@ export function Status() {
     const term = search.trim().toLocaleLowerCase();
     return sheet.rows.filter((row) =>
       Object.entries(activeFilters).every(([key, value]) => value === "all" || value.includes(JSON.stringify(row.values[key] ?? null))) &&
+      Object.entries(activeTextFilters).every(([key, filter]) => {
+        const column = sheet.columns.find((item) => item.key === key);
+        return !filter.value.trim() || !column || matchesTextFilter(displayValue(row.values[key], column), filter);
+      }) &&
       (!term || sheet.columns.some((column) => displayValue(row.values[column.key], column).toLocaleLowerCase().includes(term))),
     );
-  }, [sheet, activeFilters, search, hasFilter]);
+  }, [sheet, activeFilters, activeTextFilters, search, hasFilter]);
   const failed = !!data.run?.endedAt && data.run.exitCode !== 0;
 
   return (
@@ -190,6 +245,23 @@ export function Status() {
                   {sheet.columns.map((column) => <option key={column.key} value={column.key}>{column.filterLabel ?? column.label}</option>)}
                 </select>
               </label>
+              <label>Text match
+                <select
+                  aria-label="Text filter operator"
+                  value={selectedTextFilter?.operator ?? "contains"}
+                  onChange={(event) => { if (selectedColumn) setTextFilter(selectedColumn.key, { operator: event.target.value as TextFilterOperator }); }}
+                >
+                  {textFilterOperators.map((operator) => <option key={operator.value} value={operator.value}>{operator.label}</option>)}
+                </select>
+              </label>
+              <label>Text filter
+                <input
+                  aria-label="Text filter value"
+                  value={selectedTextFilter?.value ?? ""}
+                  onChange={(event) => { if (selectedColumn) setTextFilter(selectedColumn.key, { value: event.target.value }); }}
+                  placeholder="Enter text..."
+                />
+              </label>
               <div className="status-value-filter">
                 <span>Filter values</span>
                 <details className="status-values-dropdown" ref={valuesMenuRef}>
@@ -226,11 +298,18 @@ export function Status() {
                   </div>
                 </details>
               </div>
-              <button className="btn btn-ghost btn-sm" onClick={() => { setFilters((previous) => ({ ...previous, [activeId]: {} })); setSearches((previous) => ({ ...previous, [activeId]: "" })); }}>
+              <button className="btn btn-ghost btn-sm" onClick={() => { if (selectedColumn) clearTextFilter(selectedColumn.key); }}>
+                Clear text filter
+              </button>
+              <button className="btn btn-ghost btn-sm" onClick={() => {
+                setFilters((previous) => ({ ...previous, [activeId]: {} }));
+                setTextFilters((previous) => ({ ...previous, [activeId]: {} }));
+                setSearches((previous) => ({ ...previous, [activeId]: "" }));
+              }}>
                 Clear filters
               </button>
             </div>
-            {Object.keys(activeFilters).length > 0 && (
+            {(Object.keys(activeFilters).length > 0 || Object.values(activeTextFilters).some((filter) => filter.value.trim().length > 0)) && (
               <div className="status-filter-chips">
                 {Object.entries(activeFilters).map(([key, value]) => {
                   const column = sheet.columns.find((item) => item.key === key);
@@ -239,6 +318,15 @@ export function Status() {
                       {column.filterLabel ?? column.label}: {value === "all" ? "All values" : value.length === 1
                         ? displayValue(JSON.parse(value[0]) as string | number | null, column) || "(Blank)"
                         : `${value.length} selected`} &times;
+                    </button>
+                  );
+                })}
+                {Object.entries(activeTextFilters).map(([key, filter]) => {
+                  const column = sheet.columns.find((item) => item.key === key);
+                  const operator = textFilterOperators.find((item) => item.value === filter.operator);
+                  return column && filter.value.trim() && (
+                    <button className="btn btn-ghost btn-sm" key={`text-${key}`} onClick={() => clearTextFilter(key)} title="Remove text filter">
+                        {column.filterLabel ?? column.label} {operator?.label.toLocaleLowerCase()} "{filter.value}" &times;
                     </button>
                   );
                 })}
