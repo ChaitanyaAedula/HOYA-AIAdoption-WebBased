@@ -146,6 +146,13 @@ in the design array.
 
 ### Business requirement analysis
 
+When selecting **Not available**, use the microphone **Speak** button to dictate into the manual
+requirement text box using Windows voice typing (Windows+H). Review and edit the transcription
+before choosing Analyze; the existing 100-character minimum still applies. Stop dictation using
+the Windows voice typing controls. This uses no paid speech API in the app, but requires supported
+Windows voice typing, microphone permission, and potentially internet access. Windows controls the
+speech service and language support; AI analysis still uses the configured model provider.
+
 Start the VS Code Copilot Bridge, then click **Business Requirement Analyzer** → **Generate** on
 the **Analyzers** page. To run it standalone instead, start the Copilot Bridge and run from this folder:
 

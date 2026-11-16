@@ -35,6 +35,12 @@ function ConvertTo-DisplayText {
     return ([regex]::Replace($text, '\s+', ' ')).Trim()
 }
 
+function Get-CharacterCount {
+    param([string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return 0 }
+    return $Text.Trim().Length
+}
+
 function ConvertTo-SafeFileNamePart {
     param([string]$Value)
     $safe = [regex]::Replace([string]$Value, '[^\w\-]+', '_').Trim('_')
@@ -85,6 +91,73 @@ function Get-RequirementData {
     }
 }
 
+function Start-RequirementVoiceTyping {
+    if (!('BusinessRequirementVoiceTyping' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+public static class BusinessRequirementVoiceTyping
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KeyboardInput
+    {
+        public ushort Key, Scan;
+        public uint Flags, Time;
+        public UIntPtr Extra;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseInput
+    {
+        public int X, Y;
+        public uint Data, Flags, Time;
+        public UIntPtr Extra;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputData
+    {
+        [FieldOffset(0)] public KeyboardInput Keyboard;
+        [FieldOffset(0)] public MouseInput Mouse;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Input
+    {
+        public uint Type;
+        public InputData Data;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint count, Input[] inputs, int size);
+
+    public static void Start()
+    {
+        var inputs = new Input[4];
+        ushort[] keys = { 0x5B, 0x48, 0x48, 0x5B }; // Windows+H
+        for (int i = 0; i < inputs.Length; i++)
+        {
+            inputs[i].Type = 1;
+            inputs[i].Data.Keyboard.Key = keys[i];
+            inputs[i].Data.Keyboard.Flags = i >= 2 ? 2u : 0u;
+        }
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
+        if (sent != inputs.Length)
+        {
+            int error = Marshal.GetLastWin32Error();
+            var releases = new Input[] { inputs[2], inputs[3] };
+            SendInput((uint)releases.Length, releases, Marshal.SizeOf(typeof(Input)));
+            throw new Win32Exception(error, "Unable to start Windows voice typing. Press Windows+H in the text box.");
+        }
+    }
+}
+'@
+    }
+    [BusinessRequirementVoiceTyping]::Start()
+}
+
 function New-BusinessRequirementSelectionWindow {
     param([array]$Items)
     Add-Type -AssemblyName PresentationFramework
@@ -132,18 +205,38 @@ function New-BusinessRequirementSelectionWindow {
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
     <TextBlock Grid.Row="0" Text="Search or select a requirement" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,2" />
-    <TextBlock Grid.Row="1" Text="Matches ID, Title, Area Path, or GAP_ADF" FontSize="11" Foreground="#FF666666" Margin="0,0,0,10" />
+    <TextBlock Grid.Row="1" Text="Matches ID, Title, Area Path, or GAP_ADF. Choose &quot;Not available&quot; to describe it manually." FontSize="11" Foreground="#FF666666" Margin="0,0,0,10" TextWrapping="Wrap" />
     <ComboBox Grid.Row="2" Name="Requirements" DisplayMemberPath="Label" Padding="8,5" FontSize="13"
               MaxDropDownHeight="420" IsEditable="True" IsTextSearchEnabled="False" />
     <TextBlock Grid.Row="3" Name="Count" FontSize="11" Foreground="#FF666666" Margin="0,10,0,0" TextWrapping="Wrap" />
     <Border Grid.Row="4" Background="White" BorderBrush="#FFDDDDDD" BorderThickness="1" CornerRadius="4"
             Padding="14" Margin="0,12,0,0">
-      <StackPanel VerticalAlignment="Top">
-        <TextBlock Name="DetailTitle" Text="Select a requirement above to see its full details here."
-                    FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
-        <TextBlock Name="DetailArea" FontSize="12" Foreground="#FF555555" TextWrapping="Wrap" Margin="0,6,0,0" />
-        <TextBlock Name="DetailDescription" FontSize="12" Foreground="#FF555555" TextWrapping="Wrap" Margin="0,2,0,0" />
-      </StackPanel>
+      <Grid>
+        <StackPanel Name="DetailsPanel" VerticalAlignment="Top">
+          <TextBlock Name="DetailTitle" Text="Select a requirement above to see its full details here."
+                      FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
+          <TextBlock Name="DetailArea" FontSize="12" Foreground="#FF555555" TextWrapping="Wrap" Margin="0,6,0,0" />
+          <TextBlock Name="DetailDescription" FontSize="12" Foreground="#FF555555" TextWrapping="Wrap" Margin="0,2,0,0" />
+        </StackPanel>
+        <DockPanel Name="ManualPanel" Visibility="Collapsed" LastChildFill="True">
+          <TextBlock DockPanel.Dock="Top" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"
+                     Text="Business Requirement is not available in Azure DevOps — describe it below (minimum 100 characters):" />
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+            <Button Name="VoiceButton" ToolTip="Start Windows voice typing (Windows+H)"
+                    Padding="10,5" Cursor="Hand">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE720;" Margin="0,0,6,0" VerticalAlignment="Center" />
+                <TextBlock Text="Speak" />
+              </StackPanel>
+            </Button>
+            <TextBlock Text="Windows voice typing requires a microphone and may require internet."
+                       FontSize="11" Foreground="#FF666666" VerticalAlignment="Center" Margin="10,0,0,0" />
+          </StackPanel>
+          <TextBlock DockPanel.Dock="Bottom" Name="ManualCharCount" FontSize="11" Foreground="#FF888888" Margin="0,6,0,0" />
+          <TextBox Name="ManualText" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                    FontSize="13" Padding="8" />
+        </DockPanel>
+      </Grid>
     </Border>
     <TextBlock Grid.Row="5" Text="Tip: type to filter, then press Enter or click Analyze. Esc cancels."
                FontSize="11" Foreground="#FF888888" Margin="0,10,0,0" />
@@ -161,14 +254,35 @@ function New-BusinessRequirementSelectionWindow {
     $combo = $window.FindName('Requirements')
     $count = $window.FindName('Count')
     $button = $window.FindName('SelectButton')
+    $detailsPanel = $window.FindName('DetailsPanel')
     $detailTitle = $window.FindName('DetailTitle')
     $detailArea = $window.FindName('DetailArea')
     $detailDescription = $window.FindName('DetailDescription')
+    $manualPanel = $window.FindName('ManualPanel')
+    $manualText = $window.FindName('ManualText')
+    $voiceButton = $window.FindName('VoiceButton')
+    $manualCharCount = $window.FindName('ManualCharCount')
+    $manualMinChars = 100
+    $manualText.IsEnabled = $false
     $state = @{ Query = ''; Refreshing = $false }
-    $view = [System.Windows.Data.CollectionViewSource]::GetDefaultView($Items)
+    # "Not available" is pinned to the top of every list/filter result so a requirement can always
+    # be described manually, even when the real list is empty or the search text matches nothing.
+    $notAvailableItem = [pscustomobject]@{
+        Label = 'Not available'
+        Item = $null
+        Title = 'Not available'
+        AreaPath = ''
+        Gap = ''
+        Description = ''
+        IsManualOption = $true
+    }
+    $allItems = New-Object 'System.Collections.Generic.List[object]'
+    $allItems.Add($notAvailableItem)
+    foreach ($existingItem in $Items) { $allItems.Add($existingItem) }
+    $view = [System.Windows.Data.CollectionViewSource]::GetDefaultView($allItems)
     $view.Filter = [Predicate[object]]{
         param($item)
-        return !$state.Query -or $item.Label.IndexOf($state.Query, [StringComparison]::OrdinalIgnoreCase) -ge 0
+        return $item.IsManualOption -or !$state.Query -or $item.Label.IndexOf($state.Query, [StringComparison]::OrdinalIgnoreCase) -ge 0
     }.GetNewClosure()
     $combo.ItemsSource = $view
     $combo.ApplyTemplate() | Out-Null
@@ -207,10 +321,29 @@ function New-BusinessRequirementSelectionWindow {
         $debounceTimer.Stop()
         $debounceTimer.Start()
     }.GetNewClosure())
+    # Shared so both the manual textbox's TextChanged and the combo's SelectionChanged handlers can
+    # recompute the Analyze button's enabled state without duplicating the character-count rule.
+    $updateManualCharCount = {
+        $charCount = Get-CharacterCount $manualText.Text
+        $remaining = $manualMinChars - $charCount
+        $manualCharCount.Text = if ($remaining -le 0) { "$charCount characters — minimum met." } else { "$charCount of $manualMinChars characters minimum ($remaining more needed)." }
+    }.GetNewClosure()
+    $updateSelectButtonState = {
+        $selectedItem = $combo.SelectedItem
+        if ($null -eq $selectedItem) { $button.IsEnabled = $false }
+        elseif ($selectedItem.IsManualOption) { $button.IsEnabled = (Get-CharacterCount $manualText.Text) -ge $manualMinChars }
+        else { $button.IsEnabled = $true }
+    }.GetNewClosure()
     $combo.Add_SelectionChanged({
         $selectedItem = $combo.SelectedItem
-        $button.IsEnabled = $null -ne $selectedItem
-        if ($selectedItem) {
+        $isManual = $null -ne $selectedItem -and $selectedItem.IsManualOption
+        $manualPanel.Visibility = if ($isManual) { 'Visible' } else { 'Collapsed' }
+        $detailsPanel.Visibility = if ($isManual) { 'Collapsed' } else { 'Visible' }
+        $manualText.IsEnabled = $isManual
+        if ($isManual) {
+            & $updateManualCharCount
+        }
+        elseif ($selectedItem) {
             $detailTitle.Text = "$($selectedItem.Item.id): $($selectedItem.Title)"
             $detailArea.Text = "Area Path: $($selectedItem.AreaPath)"
             $detailDescription.Text = "Description: $(if ($selectedItem.Description) { $selectedItem.Description } else { '(none)' })"
@@ -219,6 +352,23 @@ function New-BusinessRequirementSelectionWindow {
             $detailTitle.Text = 'Select a requirement above to see its full details here.'
             $detailArea.Text = ''
             $detailDescription.Text = ''
+        }
+        & $updateSelectButtonState
+    }.GetNewClosure())
+    $manualText.Add_TextChanged({
+        & $updateManualCharCount
+        & $updateSelectButtonState
+    }.GetNewClosure())
+    $voiceButton.Add_Click({
+        try {
+            if (!$manualText.Focus()) { throw 'Unable to focus the requirement text box.' }
+            Start-RequirementVoiceTyping
+        }
+        catch {
+            Write-Warning "Voice typing could not start: $($_.Exception.Message)"
+            [Windows.MessageBox]::Show($window,
+                "Voice typing could not start: $($_.Exception.Message)",
+                'Voice input', 'OK', 'Warning') | Out-Null
         }
     }.GetNewClosure())
     $button.Add_Click({ $window.DialogResult = $true }.GetNewClosure())
@@ -235,7 +385,11 @@ function Select-BusinessRequirement {
     param([array]$Items)
     $window = New-BusinessRequirementSelectionWindow -Items $Items
     if ($window.ShowDialog() -ne $true) { return $null }
-    return $window.FindName('Requirements').SelectedItem.Item
+    $selectedItem = $window.FindName('Requirements').SelectedItem
+    if ($selectedItem.IsManualOption) {
+        return [pscustomobject]@{ Item = $null; ManualText = $window.FindName('ManualText').Text.Trim() }
+    }
+    return [pscustomobject]@{ Item = $selectedItem.Item; ManualText = $null }
 }
 
 function Confirm-AIProcessing {
@@ -305,7 +459,7 @@ function Invoke-BusinessRequirementAnalyzer {
     $query = @{ query = $wiql } | ConvertTo-Json -Compress
     $response = Invoke-RestMethod -Uri "$projectUrl/_apis/wit/wiql?`$top=20000&api-version=7.1" -Method Post -Headers $Headers -ContentType 'application/json' -Body $query -TimeoutSec 60
     $ids = @($response.workItems | ForEach-Object { [int]$_.id })
-    if ($ids.Count -eq 0) { Write-Host 'No Business Requirement work items found.'; return }
+    if ($ids.Count -eq 0) { Write-Host 'No Business Requirement work items found in Azure DevOps; choose "Not available" in the selection window to describe one manually.' }
     if ($ids.Count -ge 20000) { throw 'The work-item query reached 20,000 results and may be truncated; narrow the query before continuing.' }
 
     Set-AnalyzerProgress 25 'Loading business requirements for selection'
@@ -338,19 +492,34 @@ function Invoke-BusinessRequirementAnalyzer {
     Set-AnalyzerProgress 50 'Waiting for requirement selection'
     $selected = Select-BusinessRequirement -Items $items.ToArray()
     if (!$selected) { Write-Host 'Selection cancelled; no analysis was requested.'; return }
-    Set-AnalyzerProgress 60 'Fetching the selected requirement'
-    $item = Invoke-RestMethod -Uri "$base/_apis/wit/workitems/$($selected.id)?`$expand=relations&api-version=7.1" -Headers $Headers -TimeoutSec 60
-    Set-AnalyzerProgress 70 'Checking and fetching the parent process'
-    $parentLinks = @($item.relations | Where-Object { $_.rel -eq 'System.LinkTypes.Hierarchy-Reverse' })
-    if ($parentLinks.Count -gt 1) { throw 'The selected work item has multiple parent links; cannot determine the parent process.' }
     $parent = $null
-    if ($parentLinks.Count -eq 1) {
-        $parentId = 0
-        $parentUrl = [string]$parentLinks[0].url
-        if ($parentUrl -notmatch '/workItems/(\d+)(?:\?.*)?$' -or ![int]::TryParse($Matches[1], [ref]$parentId)) {
-            throw 'The parent work item link has an unexpected format.'
+    if ($selected.ManualText) {
+        Set-AnalyzerProgress 60 'Using the manually provided business requirement'
+        # Build a synthetic work item so downstream code (Get-RequirementData, Save-BusinessRequirementAnalysis,
+        # the generation log) can treat a manually described requirement the same as a real ADO one.
+        $item = [pscustomobject]@{
+            id = 'Manual'
+            fields = [pscustomobject]@{
+                'System.Title' = 'Manually provided business requirement'
+                'System.AreaPath' = ''
+                'System.Description' = $selected.ManualText
+            }
         }
-        $parent = Invoke-RestMethod -Uri "$base/_apis/wit/workitems/${parentId}?api-version=7.1" -Headers $Headers -TimeoutSec 60
+    }
+    else {
+        Set-AnalyzerProgress 60 'Fetching the selected requirement'
+        $item = Invoke-RestMethod -Uri "$base/_apis/wit/workitems/$($selected.Item.id)?`$expand=relations&api-version=7.1" -Headers $Headers -TimeoutSec 60
+        Set-AnalyzerProgress 70 'Checking and fetching the parent process'
+        $parentLinks = @($item.relations | Where-Object { $_.rel -eq 'System.LinkTypes.Hierarchy-Reverse' })
+        if ($parentLinks.Count -gt 1) { throw 'The selected work item has multiple parent links; cannot determine the parent process.' }
+        if ($parentLinks.Count -eq 1) {
+            $parentId = 0
+            $parentUrl = [string]$parentLinks[0].url
+            if ($parentUrl -notmatch '/workItems/(\d+)(?:\?.*)?$' -or ![int]::TryParse($Matches[1], [ref]$parentId)) {
+                throw 'The parent work item link has an unexpected format.'
+            }
+            $parent = Invoke-RestMethod -Uri "$base/_apis/wit/workitems/${parentId}?api-version=7.1" -Headers $Headers -TimeoutSec 60
+        }
     }
 
     Set-AnalyzerProgress 75 'Waiting for AI processing confirmation'
@@ -360,7 +529,7 @@ function Invoke-BusinessRequirementAnalyzer {
     $data = [ordered]@{
         selectedRequirement = Get-RequirementData -Item $item -JustificationField $justificationField -GapField $gapField
         parentProcess = if ($parent) { Get-RequirementData -Item $parent -JustificationField $justificationField -GapField $gapField } else { $null }
-        parentStatus = if ($parent) { 'Fetched' } else { 'No parent link was present' }
+        parentStatus = if ($selected.ManualText) { 'Not applicable: this business requirement was described manually and has no Azure DevOps parent link.' } elseif ($parent) { 'Fetched' } else { 'No parent link was present' }
     } | ConvertTo-Json -Depth 10
     $body = @{
         model = $Model
