@@ -48,15 +48,25 @@ function ConvertTo-SafeFileNamePart {
     return $safe.Substring(0, [Math]::Min(60, $safe.Length))
 }
 
+function ConvertTo-PascalCase {
+    param([string]$Text)
+    # 'need ability for ad-hoc' -> 'NeedAbilityForAdHoc'; a word that already mixes cases keeps its inner capitals.
+    $words = @([regex]::Split([string]$Text, '[^A-Za-z0-9]+') | Where-Object { $_ })
+    return (@($words | ForEach-Object {
+        if ($_ -cmatch '^[A-Z0-9]+$' -or $_ -cmatch '^[a-z0-9]+$') { $_.Substring(0, 1).ToUpperInvariant() + $_.Substring(1).ToLowerInvariant() }
+        else { $_.Substring(0, 1).ToUpperInvariant() + $_.Substring(1) }
+    }) -join '')
+}
+
 function Save-BusinessRequirementAnalysis {
     param($Item, [string]$Analysis)
-    $analyzersDir = Join-Path $PSScriptRoot 'Analyzers'
+    $analyzersDir = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\output\analyzers'))
     if (!(Test-Path -LiteralPath $analyzersDir)) {
         New-Item -ItemType Directory -Path $analyzersDir -Force | Out-Null
     }
     $timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
     $titlePart = ConvertTo-SafeFileNamePart ([string]$Item.fields.'System.Title')
-    $fileName = "BusinessReqAnalysis_$($Item.id)_${titlePart}_$timestamp.md"
+    $fileName = "BusinessReqAnalysis_$(ConvertTo-PascalCase ([string]$Item.id))_$(ConvertTo-PascalCase $titlePart)_$timestamp.md"
     $filePath = Join-Path $analyzersDir $fileName
     $header = @"
 # Business Requirement Analysis — $($Item.id): $($Item.fields.'System.Title')
@@ -430,11 +440,11 @@ function Invoke-BusinessRequirementAnalyzer {
         throw 'BridgeUrl must be a local HTTP URL without credentials, query, or fragment.'
     }
     if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
-        throw 'Run this script in an STA session, for example: pwsh -STA -File .\BusinessReqAnalyzer.ps1'
+        throw 'Run this script in an STA session, for example: pwsh -STA -File .\business-req-analyzer.ps1'
     }
 
-    $promptPath = Join-Path $PSScriptRoot 'BusinessReqAnalyzer-Prompt.md'
-    $wricefPath = Join-Path $PSScriptRoot '..\..\server\Prompts\WRICEF.md'
+    $promptPath = Join-Path $PSScriptRoot 'business-req-analyzer-prompt.md'
+    $wricefPath = Join-Path $PSScriptRoot '..\..\prompts\wricef.md'
     $prompt = Get-Content -LiteralPath $promptPath -Raw -Encoding UTF8
     $wricef = Get-Content -LiteralPath $wricefPath -Raw -Encoding UTF8
     if ([string]::IsNullOrWhiteSpace($prompt) -or [string]::IsNullOrWhiteSpace($wricef)) {
@@ -442,7 +452,7 @@ function Invoke-BusinessRequirementAnalyzer {
     }
 
     Set-AnalyzerProgress 5 'Signing in to Azure DevOps'
-    . "$PSScriptRoot\ado-config.ps1"
+    . "$PSScriptRoot\..\config\ado-config.ps1"
     if ([string]::IsNullOrWhiteSpace($Organization) -or [string]::IsNullOrWhiteSpace($Project) -or !$Headers) {
         throw 'ado-config.ps1 must provide the organization, project and authenticated headers.'
     }

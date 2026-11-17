@@ -44,14 +44,25 @@ function extractPs1Value(filePath: string, varName: string): string | undefined 
   }
 }
 
+// Reads a `Key = 'value'` entry from deployment-settings.psd1 (the key is not prefixed with `$`).
+function extractSettingsValue(filePath: string, key: string): string | undefined {
+  try {
+    const text = readFileSync(filePath, "utf-8");
+    const m = new RegExp(`^\\s*${key}\\s*=\\s*['"]([^'"]*)['"]`, "m").exec(text);
+    return m?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
 configRouter.get("/connections", (_req, res) => {
-  const adoConfigPath = join(APP_ROOT, "tools", "ado-reports", "ado-config.ps1");
-  const deploymentNotePath = join(APP_ROOT, "tools", "ado-reports", "Auto-Deployment-Note.ps1");
+  const adoConfigPath = join(APP_ROOT, "server", "scripts", "config", "ado-config.ps1");
+  const settingsPath = join(APP_ROOT, "server", "scripts", "config", "deployment-settings.psd1");
   res.json({
     adoOrganization: extractPs1Value(adoConfigPath, "Organization"),
     adoProject: extractPs1Value(adoConfigPath, "Project"),
-    sharePointSiteUrl: extractPs1Value(deploymentNotePath, "SiteUrl"),
-    changesetLibraryName: extractPs1Value(deploymentNotePath, "ListName"),
+    sharePointSiteUrl: extractSettingsValue(settingsPath, "SiteUrl"),
+    changesetLibraryName: extractSettingsValue(settingsPath, "ListName"),
   });
 });
 

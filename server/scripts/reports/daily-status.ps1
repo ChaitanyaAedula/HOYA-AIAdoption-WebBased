@@ -1,11 +1,48 @@
 param(
-    [datetime]$AsOfDate = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTimeOffset]::Now, "Singapore Standard Time").Date,
-    [string]$OutputPath = (Join-Path $PSScriptRoot "Reports\Daily-Status.json"),
+    [Nullable[datetime]]$AsOfDate,
+    [string]$OutputPath = ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\output\reports\DailyStatus.json'))),
     [string]$SourceDataPath
 )
 
 $ErrorActionPreference = "Stop"
-$AsOfDate = $AsOfDate.Date
+
+$settingsPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\config\daily-status-settings.psd1'))
+if (-not (Test-Path -LiteralPath $settingsPath -PathType Leaf)) { throw "Settings file not found: $settingsPath" }
+$settings = Import-PowerShellDataFile -LiteralPath $settingsPath
+$requiredFields = @("DevContributor1", "DevContributor2", "DevContributor3", "TdsStatus", "BuildStatus", "SessionStart", "SessionEnd", "OriginalEstimate", "DelayFrom", "DelayReason", "BlockedReason", "FutWave", "FdsReviewGate", "DevelopmentDetails")
+$requiredTasks = @("handover", "design", "document", "review", "build", "code", "codeReview", "functional")
+foreach ($check in @(
+    @($settings, "root", @("TimeZoneId", "NonWorkingDays", "FdsKeyMarker", "Queries", "Tasks", "Fields")),
+    @($settings.Queries, "Queries", @("tds", "build", "design")),
+    @($settings.Tasks, "Tasks", $requiredTasks),
+    @($settings.Fields, "Fields", $requiredFields)
+)) {
+    $table, $tableName, $tableKeys = $check
+    foreach ($tableKey in $tableKeys) {
+        if ($table -isnot [hashtable] -or -not $table.ContainsKey($tableKey)) { throw "Setting '$tableName.$tableKey' is missing from $settingsPath." }
+    }
+}
+foreach ($queryKey in @("tds", "build", "design")) {
+    foreach ($queryProperty in @("Id", "Name")) {
+        if ($settings.Queries[$queryKey] -isnot [hashtable] -or [string]::IsNullOrWhiteSpace([string]$settings.Queries[$queryKey][$queryProperty])) { throw "Setting 'Queries.$queryKey.$queryProperty' is missing from $settingsPath." }
+    }
+}
+foreach ($taskKey in $requiredTasks) {
+    foreach ($taskProperty in @("Source", "Prefix")) {
+        if ($settings.Tasks[$taskKey] -isnot [hashtable] -or [string]::IsNullOrWhiteSpace([string]$settings.Tasks[$taskKey][$taskProperty])) { throw "Setting 'Tasks.$taskKey.$taskProperty' is missing from $settingsPath." }
+    }
+    if ($settings.Tasks[$taskKey].Source -notin @("tds", "build")) { throw "Setting 'Tasks.$taskKey.Source' must be 'tds' or 'build'." }
+}
+$F = $settings.Fields
+$nonWorkingDays = @($settings.NonWorkingDays | ForEach-Object { [string]$_ })
+$workingDaysPerWeek = 7 - @($nonWorkingDays | Select-Object -Unique).Count
+$fdsKeyMarker = [string]$settings.FdsKeyMarker
+if ([string]::IsNullOrEmpty($fdsKeyMarker)) { throw "Setting 'FdsKeyMarker' must not be empty." }
+
+if ($null -eq $AsOfDate) {
+    $AsOfDate = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTimeOffset]::Now, [string]$settings.TimeZoneId).Date
+}
+$AsOfDate = ([datetime]$AsOfDate).Date
 $warnings = [System.Collections.Generic.List[string]]::new()
 $networkDays = {
     param([datetime]$Start, [datetime]$End)
@@ -14,32 +51,32 @@ $networkDays = {
         $swap = $Start; $Start = $End; $End = $swap; $sign = -1
     }
     $days = ($End.Date - $Start.Date).Days + 1
-    $count = [math]::Floor($days / 7) * 5
+    $count = [math]::Floor($days / 7) * $workingDaysPerWeek
     for ($i = 0; $i -lt ($days % 7); $i++) {
         $day = $Start.AddDays($i).DayOfWeek
-        if ($day -ne [DayOfWeek]::Saturday -and $day -ne [DayOfWeek]::Sunday) { $count++ }
+        if ($day.ToString() -notin $nonWorkingDays) { $count++ }
     }
     return $sign * $count
 }
 
 $tdsHeaders = @(
-    "ID", "Work Item Type", "Title", "Assigned To", "DevContributor1_ADF", "DevContributor2_ADF",
-    "State", "TDSStatus_ADF", "Start Date", "Target Date", "SessionStart_ADF", "SessionEnd_ADF",
-    "Area Path", "OriginalEstimateRevised_ADF", "Completed Work", "Remaining Work",
-    "DelayFrom_ADF", "DelayReason_ADF", "BlockedReason_ADF", "FUTWave_ADF"
+    "ID", "Work Item Type", "Title", "Assigned To", $F.DevContributor1, $F.DevContributor2,
+    "State", $F.TdsStatus, "Start Date", "Target Date", $F.SessionStart, $F.SessionEnd,
+    "Area Path", $F.OriginalEstimate, "Completed Work", "Remaining Work",
+    $F.DelayFrom, $F.DelayReason, $F.BlockedReason, $F.FutWave
 )
-$buildDesignHeaders = @("FDSReviewGate_ADF", "DevelopmentDetails_ADF")
+$buildDesignHeaders = @($F.FdsReviewGate, $F.DevelopmentDetails)
 $buildHeaders = @(
-    "ID", "Work Item Type", "Title", "Assigned To", "DevContributor1_ADF", "DevContributor2_ADF",
-    "DevContributor3_ADF", "State", "BuildStatus_ADF", "Start Date", "Target Date",
-    "SessionStart_ADF", "SessionEnd_ADF", "Area Path", "OriginalEstimateRevised_ADF",
-    "Completed Work", "Remaining Work", "DelayFrom_ADF", "DelayReason_ADF", "BlockedReason_ADF", "FUTWave_ADF"
+    "ID", "Work Item Type", "Title", "Assigned To", $F.DevContributor1, $F.DevContributor2,
+    $F.DevContributor3, "State", $F.BuildStatus, "Start Date", "Target Date",
+    $F.SessionStart, $F.SessionEnd, "Area Path", $F.OriginalEstimate,
+    "Completed Work", "Remaining Work", $F.DelayFrom, $F.DelayReason, $F.BlockedReason, $F.FutWave
 ) + $buildDesignHeaders
-$designHeaders = @("ID", "Title", "Area Path", "FDSReviewGate_ADF", "FUTWave_ADF", "Assigned To", "DevelopmentDetails_ADF")
+$designHeaders = @("ID", "Title", "Area Path", $F.FdsReviewGate, $F.FutWave, "Assigned To", $F.DevelopmentDetails)
 $queryDefinitions = @(
-    @{ key = "tds"; id = "598502d3-eceb-4de3-ac9c-c2138c99bed1"; name = "Design(TDD) PBIs - Status Reporting"; headers = $tdsHeaders },
-    @{ key = "build"; id = "145d831a-57a6-4ccb-a631-2a22ee62603d"; name = "Design(Build) PBIs - Status Reporting"; headers = $buildHeaders },
-    @{ key = "design"; id = "f7643581-596d-405b-9662-2601a8c91a68"; name = "Build PBIs(Excl Integrations)"; headers = @($designHeaders | Where-Object { $_ -notin $buildDesignHeaders }) }
+    @{ key = "tds"; id = [string]$settings.Queries.tds.Id; name = [string]$settings.Queries.tds.Name; headers = $tdsHeaders },
+    @{ key = "build"; id = [string]$settings.Queries.build.Id; name = [string]$settings.Queries.build.Name; headers = $buildHeaders },
+    @{ key = "design"; id = [string]$settings.Queries.design.Id; name = [string]$settings.Queries.design.Name; headers = @($designHeaders | Where-Object { $_ -notin $buildDesignHeaders }) }
 )
 $sources = @{}
 $queryInfo = [System.Collections.Generic.List[object]]::new()
@@ -54,7 +91,7 @@ if ($SourceDataPath) {
     $sourceLabel = "Offline snapshot"
 }
 else {
-    . "$PSScriptRoot\ado-config.ps1"
+    . "$PSScriptRoot\..\config\ado-config.ps1"
     $baseUri = "https://dev.azure.com/$([uri]::EscapeDataString($Organization))/$([uri]::EscapeDataString($Project))/_apis/wit"
     Write-Host "Resolving the saved queries' ADO fields..."
     $fields = @( (Invoke-RestMethod -Uri "$baseUri/fields?api-version=7.1" -Headers $Headers -TimeoutSec 60).value )
@@ -168,7 +205,7 @@ foreach ($definition in $queryDefinitions[0..1]) {
         $values = [ordered]@{}
         $issues = @{}
         foreach ($header in $definition.headers) { $values[$header] = $source[$header] }
-        $estimate = $source["OriginalEstimateRevised_ADF"]
+        $estimate = $source[$F.OriginalEstimate]
         $completed = $source["Completed Work"]
         # IFERROR(completed / estimate, 0), including Excel's blank-as-zero arithmetic.
         $actual = if ($null -ne $estimate -and [double]$estimate -ne 0) { [double]$completed / [double]$estimate } else { 0 }
@@ -248,22 +285,15 @@ foreach ($design in $sources.design) {
     foreach ($key in $statusKeys) { $values[$key] = $null }
     $issues = @{}
     $title = [string]$design["Title"]
-    $keyIndex = $title.IndexOf("FDS_", [StringComparison]::Ordinal)
-    $fds = if ($keyIndex -ge 0) { $title.Substring($keyIndex + 4) } else { $null }
+    $keyIndex = $title.IndexOf($fdsKeyMarker, [StringComparison]::Ordinal)
+    $fds = if ($keyIndex -ge 0) { $title.Substring($keyIndex + $fdsKeyMarker.Length) } else { $null }
     $values.A = $title; $values.B = $fds; $values.C = $design["Area Path"]
-    $values.D = $design["FDSReviewGate_ADF"]; $values.E = $design["FUTWave_ADF"]; $values.F = $design["Assigned To"]
-    if (-not $fds) { $issues.B = "Title has no FDS_ lookup key." }
+    $values.D = $design[$F.FdsReviewGate]; $values.E = $design[$F.FutWave]; $values.F = $design["Assigned To"]
+    if (-not $fds) { $issues.B = "Title has no $fdsKeyMarker lookup key." }
     $lookups = @{}
-    foreach ($lookup in @(
-        @{ key = "handover"; source = "tds"; prefix = "310_Handover to Development" },
-        @{ key = "design"; source = "tds"; prefix = "Design" },
-        @{ key = "document"; source = "tds"; prefix = "320_Document TDS" },
-        @{ key = "review"; source = "tds"; prefix = "330_AVA Peer Review" },
-        @{ key = "build"; source = "build"; prefix = "Build" },
-        @{ key = "code"; source = "build"; prefix = "410_Develop Code" },
-        @{ key = "codeReview"; source = "build"; prefix = "430_Conduct Code Review" },
-        @{ key = "functional"; source = "build"; prefix = "440_Execute Handover to Functional" }
-    )) {
+    foreach ($lookup in @($requiredTasks | ForEach-Object {
+        @{ key = $_; source = [string]$settings.Tasks[$_].Source; prefix = [string]$settings.Tasks[$_].Prefix }
+    })) {
         # Excel XLOOKUP wildcard mode: case-insensitive, first match, suffix anchored.
         $pattern = "^.*$([regex]::Escape($lookup.prefix)).*$([regex]::Escape([string]$fds))$"
         $matches = @(if ($fds) { $sources[$lookup.source] | Where-Object { [string]$_["Title"] -imatch $pattern } })
@@ -272,13 +302,13 @@ foreach ($design in $sources.design) {
     }
     $mappings = @{
         G = @("handover", "State"); H = @("handover", "Start Date"); I = @("handover", "Target Date")
-        J = @("handover", "SessionStart_ADF"); K = @("handover", "SessionEnd_ADF")
-        N = @("design", "TDSStatus_ADF"); O = @("document", "Start Date"); P = @("review", "Target Date")
-        Q = @("document", "SessionStart_ADF"); R = @("review", "SessionEnd_ADF")
-        U = @("build", "BuildStatus_ADF"); V = @("code", "Start Date"); W = @("codeReview", "Target Date")
-        X = @("code", "SessionStart_ADF"); Y = @("codeReview", "SessionEnd_ADF")
+        J = @("handover", $F.SessionStart); K = @("handover", $F.SessionEnd)
+        N = @("design", $F.TdsStatus); O = @("document", "Start Date"); P = @("review", "Target Date")
+        Q = @("document", $F.SessionStart); R = @("review", $F.SessionEnd)
+        U = @("build", $F.BuildStatus); V = @("code", "Start Date"); W = @("codeReview", "Target Date")
+        X = @("code", $F.SessionStart); Y = @("codeReview", $F.SessionEnd)
         AB = @("functional", "State"); AC = @("functional", "Start Date"); AD = @("functional", "Target Date")
-        AE = @("functional", "SessionStart_ADF"); AF = @("functional", "SessionEnd_ADF")
+        AE = @("functional", $F.SessionStart); AF = @("functional", $F.SessionEnd)
     }
     foreach ($key in $mappings.Keys) {
         $mapping = $mappings[$key]
@@ -308,14 +338,14 @@ foreach ($design in $sources.design) {
         $values[$delay.days] = $days
         if ($null -ne $days -and $days -ne 0) {
             $match = $lookups[$delay.lookup]
-            if ($null -ne $match) { $values[$delay.reason] = $match["DelayReason_ADF"] }
+            if ($null -ne $match) { $values[$delay.reason] = $match[$F.DelayReason] }
         }
     }
     $statusRows.Add(@{ values = $values; issues = $issues })
     $mini = [ordered]@{
         A = $values.A; B = $values.B; C = $values.D; D = $values.E; E = $values.F
         F = $values.G; G = $values.N; H = $values.U; I = $values.AD
-        J = $design["DevelopmentDetails_ADF"]; K = $values.C; L = $values.AB
+        J = $design[$F.DevelopmentDetails]; K = $values.C; L = $values.AB
     }
     $miniIssues = @{}
     foreach ($pair in @(@("B", "B"), @("F", "G"), @("G", "N"), @("H", "U"), @("I", "AD"), @("L", "AB"))) {
@@ -350,7 +380,7 @@ $report = @{
 $OutputPath = [IO.Path]::GetFullPath($OutputPath)
 $folder = Split-Path -Parent $OutputPath
 [IO.Directory]::CreateDirectory($folder) | Out-Null
-$temporaryPath = Join-Path $folder ("Daily-Status-" + [guid]::NewGuid().ToString("N") + ".tmp")
+$temporaryPath = Join-Path $folder ("DailyStatus_" + [guid]::NewGuid().ToString("N") + ".tmp")
 try {
     $report | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $temporaryPath -Encoding utf8
     Move-Item -LiteralPath $temporaryPath -Destination $OutputPath -Force

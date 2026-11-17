@@ -9,9 +9,9 @@ import { loadWorkspaceEnv, penv } from "../lib/workspace-env.js";
 
 export const analyzersRouter = Router();
 
-// Analyzer scripts live alongside the ADO report scripts. Any output they write goes to ./Analyzers.
-const SCRIPTS_DIR = join(APP_ROOT, "tools", "ado-reports");
-const ANALYZERS_DIR = join(SCRIPTS_DIR, "Analyzers");
+// Analyzer scripts live in server/scripts/analyzers. Any output they write goes to <app root>/output/analyzers.
+const SCRIPTS_DIR = join(APP_ROOT, "server", "scripts", "analyzers");
+const ANALYZERS_DIR = join(APP_ROOT, "output", "analyzers");
 const GENERATIONS_LOG = join(ANALYZERS_DIR, ".generations.json");
 const GENERATIONS_LOG_MAX = 200;
 
@@ -100,21 +100,21 @@ interface AnalyzerDef {
   script: string;
 }
 
-// To add an analyzer: add an entry here and put its script in tools/ado-reports.
+// To add an analyzer: add an entry here and put its script in server/scripts/analyzers.
 const ANALYZERS: AnalyzerDef[] = [
   {
     id: "business-req-analyzer",
     label: "Business Requirement Analyzer",
     description:
       "Pick a Business Requirement and get an AI fit/gap, workaround and WRICEF complexity assessment.",
-    script: "BusinessReqAnalyzer.ps1",
+    script: "business-req-analyzer.ps1",
   },
   {
     id: "defect-analyzer",
     label: "Defect Analyzer",
     description:
       "Scan FUT/SIT defects and get an Excel workbook with dashboards, trend charts and pivot tables.",
-    script: "defectAnalyser.ps1",
+    script: "defect-analyser.ps1",
   },
 ];
 

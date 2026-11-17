@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type ConnectionsInfo } from "../api/client";
-import { useProjectContext } from "../components/ProjectContext";
+import { useProjectContext } from "../components/project-context";
 
 export function Settings() {
   const { workspacePath, setWorkspacePath } = useProjectContext();
@@ -72,8 +72,8 @@ export function Settings() {
         <div>
           <h2 className="section-title">Connected systems</h2>
           <p className="hint">
-            Read-only, for reference. These are configured in the analyzer/report scripts under{" "}
-            <code>tools/ado-reports</code> and <code>tools/sharepoint</code>, not editable here.
+            Read-only, for reference. These are configured in <code>server/scripts/config</code>
+            (<code>ado-config.ps1</code> and <code>deployment-settings.psd1</code>), not editable here.
           </p>
         </div>
         <div className="row">

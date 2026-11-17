@@ -58,12 +58,20 @@ HOYA-AI-Adoption/
 ├── Start.bat                    # double-click launcher (infra agent)
 ├── .env.example                 # provider template (infra agent)
 ├── .gitignore                   # (infra agent)
-├── README.md, SETUP.md          # (infra agent)
+├── README.md, HOW-TO-USE.md     # overview + the single install/setup/usage guide
 ├── SPEC.md                      # this file
-├── tools/
-│   └── vscode-copilot-bridge/   # copied verbatim from reference (infra agent)
-├── server/
+├── client/                      # React/Vite frontend
+│   ├── package.json, tsconfig.json, vite.config.ts, index.html
+│   └── src/
+│       ├── main.tsx, app.tsx
+│       ├── api/client.ts
+│       ├── components/ layout.tsx, project-context.tsx, stream-output.tsx, markdown-view.tsx, doc-editor.tsx
+│       ├── pages/ dashboard.tsx, project-home.tsx, feature-workspace.tsx, llm-setup.tsx, reports.tsx, analyzers.tsx, status.tsx, settings.tsx
+│       └── styles/app.css        # SINGLE css file, design tokens below
+├── server/                      # Express backend
 │   ├── package.json, tsconfig.json
+│   ├── prompts/                 # document-type prompts (lowercase names)
+│   ├── scripts/                 # PowerShell reports/analyzers/config + stop-ports.js
 │   └── src/
 │       ├── index.ts
 │       ├── lib/
@@ -88,14 +96,9 @@ HOYA-AI-Adoption/
 │           ├── commands.ts      # POST /api/commands/run, POST /api/commands/:runId/stop
 │           ├── stream.ts        # GET /api/stream/:runId (SSE)
 │           └── docs.ts          # GET /api/docs/content, /api/docs/tree, POST /api/docs/save
-└── client/
-    ├── package.json, tsconfig.json, vite.config.ts, index.html
-    └── src/
-        ├── main.tsx, App.tsx
-        ├── api/client.ts
-        ├── components/ Layout.tsx, ProjectContext.tsx, StreamOutput.tsx, MarkdownView.tsx, DocEditor.tsx
-        ├── pages/ Dashboard.tsx, ProjectHome.tsx, FeatureWorkspace.tsx, LLMSetup.tsx
-        └── styles/app.css        # SINGLE css file, design tokens below
+├── tools/
+│   └── vscode-copilot-bridge/   # copied verbatim from reference (infra agent)
+└── output/                      # generated projects, reports and analyzer output (git-ignored)
 ```
 
 ---
@@ -116,7 +119,7 @@ HOYA-AI-Adoption/
 ```
 
 - `PROJECTS_ROOT` resolution (server `app-paths.ts`): request header `X-Projects-Root`
-  → else `process.env.PROJECTS_ROOT` → else `{APP_ROOT}/projects` where APP_ROOT is the
+  → else `process.env.PROJECTS_ROOT` → else `{APP_ROOT}/output/projects` where APP_ROOT is the
   application folder derived from `import.meta.url`.
 - Project/feature/file names validated: `^[a-z0-9][a-z0-9-]*$` for project, `^[a-z0-9][a-z0-9-_]*$`
   for feature. Client slugifies display names → slugs before sending.
@@ -131,7 +134,7 @@ interface DocType { id: string; label: string; filename: string; guidance: strin
 Registry (IDs are case-sensitive, filenames are what the generated file is called):
 | id | label | filename |
 |---|---|---|
-| WRICEF | WRICEF Inventory Generator | WRICEF.md |
+| WRICEF | WRICEF Inventory Generator | wricef.md |
 | fdd | Functional Design Document | fdd.md |
 | fdd-review | Functional Design Document Review | fdd-review.md |
 | tdd | Technical Design Document | tdd.md |
@@ -451,7 +454,7 @@ card surfaces `--panel`, primary buttons `--accent`. Terminal panel uses `--font
 Zero-dependency Node `http` control panel on **3030** (adapt from reference `launcher.js`, trimmed):
 - Start/Stop **Backend Server** (`npm run dev:server` → 8080) — track PID, show chip.
 - Start/Stop **Frontend Client** (`npm run dev:client` → 5173).
-- **Install Copilot Bridge** (`tools/vscode-copilot-bridge/Install-Bridge.ps1`) + "Open in VS Code".
+- **Install Copilot Bridge** (`tools/vscode-copilot-bridge/install-bridge.ps1`) + "Open in VS Code".
 - `GET /status` pings 8080/5173/3131. `GET /logs` SSE multiplexes managed-process stdout/stderr.
 - Self-contained embedded HTML control panel. Header shows launcher PID. **Remove** all Claude-Code-CLI
   and Bundle-Agents controls from the reference.

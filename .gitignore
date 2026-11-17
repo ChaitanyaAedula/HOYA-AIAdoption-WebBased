@@ -20,9 +20,9 @@ npm-debug.log*
 *.tsbuildinfo
 tsconfig.tsbuildinfo
 
-# Daily Status live ADO snapshots (may contain internal work item data)
-tools/ado-reports/Reports/Daily-Status.json
-tools/ado-reports/Reports/Daily-Status-*.tmp
+# Generated report/analyzer output (Excel, Word, Markdown, Daily Status snapshots, generation log).
+# Daily Status snapshots may contain internal work item data.
+output/
 
 # OS junk
 .DS_Store

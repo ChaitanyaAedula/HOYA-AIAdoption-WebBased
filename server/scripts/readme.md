@@ -1,38 +1,51 @@
 # ADO report & analyzer scripts
 
-Scripts in this folder are run by the **Reports**, **Status**, and **Analyzers**
+Scripts under `server/scripts/` are run by the **Reports**, **Status**, and **Analyzers**
 pages in the sidebar via `pwsh.exe`.
 
-Place these files here:
+```
+server/scripts/
+├── reports/     auto-deployment-note, auto-release-note, daily-status, car-report-helper, test-report
+├── analyzers/   business-req-analyzer (+ business-req-analyzer-prompt.md), defect-analyser
+├── config/      ado-config.ps1, deployment-settings.psd1, car-report-settings.psd1, daily-status-settings.psd1, test-report-settings.psd1
+└── stop-ports.js
+output/          Generated files: output/reports, output/analyzers and output/projects (git-ignored)
+```
 
 | File | Purpose |
 |---|---|
-| `ado-config.ps1` | Azure sign-in (`Connect-AzAccount`), `$Organization`, `$Project` and `$Headers`; dot-sourced by the report and analyzer scripts |
-| `test-report.ps1` | Powers the **Test Report** button (Reports page) → `Reports\Test-Report_<timestamp>.xlsx`; opens a window to pick a test plan from Azure DevOps (required) |
-| `Daily-Status.ps1` | Powers **Daily Status** between Dashboard and Analyzers; refreshes four Excel-style worksheets from ADO |
-| `Auto-Release-Note.ps1` | Powers the **Release Notes** button (Reports page) → `Reports\<Pipeline>_<timestamp>.xlsx` and `Reports\<Pipeline>_RelNotes_<timestamp>.docx` |
-| `BusinessReqAnalyzer.ps1` | Powers the **Business Requirement Analyzer** button (Analyzers page); interactive Business Requirement fit-gap analysis; saves a Markdown report without changing ADO |
-| `defectAnalyser.ps1` | Generates the FUT/SIT defect workbook; assigns every bug a short generic Pattern, with at most 10 per phase |
+| `config/ado-config.ps1` | Azure sign-in (`Connect-AzAccount`), `$Organization`, `$Project` and `$Headers`; dot-sourced by the report and analyzer scripts |
+| `config/deployment-settings.psd1` | Non-secret defaults (SharePoint site/list/columns, environments, time zones, titles, wording) read by `auto-deployment-note.ps1` and `auto-release-note.ps1`; command-line parameters override it |
+| `config/car-report-settings.psd1` | Settings for `car-report-helper.ps1` only: branch, which PBIs to link (type, excluded states, filter and wave fields, match field, fetched fields) and the FDS ID rules (aliases, special cases, ignored prefixes, fallback), each with its purpose written on its right. Change this file to reuse the report for another project. |
+| `config/daily-status-settings.psd1` | Settings for `daily-status.ps1` only: time zone, working week, FDS key marker, the three saved queries, the eight task title prefixes and the 14 custom field names, each with its purpose written on its right. Change this file to reuse the Daily Status page for another project. |
+| `config/test-report-settings.psd1` | Settings for `test-report.ps1` only: time zone, the target-date field, cycle suite prefix and filter, default cycle, fallback labels, which outcomes count as passed, failed, blocked, not applicable or executed, the worksheet names and headings, and the output file prefix, each with its purpose written on its right. Change this file to reuse the Test Report for another project. |
+| `reports/test-report.ps1` | Powers the **Test Report** button (Reports page) → `output\reports\TestReport_<timestamp>.xlsx`; opens a window to pick a test plan from Azure DevOps (required) |
+| `reports/daily-status.ps1` | Powers **Daily Status** between Dashboard and Analyzers; refreshes four Excel-style worksheets from ADO |
+| `reports/auto-release-note.ps1` | Powers the **Release Notes** button (Reports page) → `output\reports\<Pipeline>_<timestamp>.xlsx` and `output\reports\<Pipeline>_RelNotes_<timestamp>.docx` (the pipeline name keeps its own spelling, e.g. `HSO_Global_ERP_Main`) |
+| `analyzers/business-req-analyzer.ps1` | Powers the **Business Requirement Analyzer** button (Analyzers page); interactive Business Requirement fit-gap analysis; saves a Markdown report without changing ADO |
+| `analyzers/defect-analyser.ps1` | Generates the FUT/SIT defect workbook; assigns every bug a short generic Pattern, with at most 10 per phase |
+
+`auto-deployment-note.ps1` reads helper functions from `auto-release-note.ps1` by file name, so keep both in `server/scripts/reports`.
 
 These names are referenced exactly in `server/src/routes/reports.ts` (`REPORTS`) and
 `server/src/routes/analyzers.ts` (`ANALYZERS`).
-Report scripts write their output to `./Reports` (using `$PSScriptRoot`); the Reports page lists the
-`.xlsx` and `.docx` files there for download. Analyzer scripts write their output to `./Analyzers` the
-same way — `BusinessReqAnalyzer.ps1` saves each analysis as a `.md` file there, listed on the Analyzers
-page for download.
+Report scripts write their output to `output/reports` (resolved from `$PSScriptRoot`); the Reports page lists the
+`.xlsx` and `.docx` files there for download. Analyzer scripts write their output to `output/analyzers` the
+same way — `business-req-analyzer.ps1` saves each analysis as a `.md` file there, listed on the Analyzers
+page for download. All generated file names are PascalCase.
 Anything the script prints with `Write-Host` shows up in the page's live output terminal.
 
 Notes:
-- `Auto-Release-Note.ps1` opens one selection window on this machine with a pipeline dropdown and a
+- `auto-release-note.ps1` opens one selection window on this machine with a pipeline dropdown and a
   checkbox list of that pipeline's last 10 successful runs; the run list stays empty until a pipeline is
   chosen. Both a pipeline and at least one run are required to continue. All selected runs are combined
   into one Excel report and one Word release note.
-- `Auto-Release-Note.ps1` also looks up the selected changesets in the same SharePoint
-  `HOYA-ChangesetLibrary` list `Auto-Deployment-Note.ps1` uses, and adds their Known issues /
+- `auto-release-note.ps1` also looks up the selected changesets in the same SharePoint
+  `HOYA-ChangesetLibrary` list `auto-deployment-note.ps1` uses, and adds their Known issues /
   Prerequisites into the Word release note (sections 3 and 4). Use `-SkipSharePointLookup` to turn this
   off; a lookup failure only logs a warning and the report still generates without it.
 - The Word release note needs Microsoft Word installed (`Word.Application`).
-- `BusinessReqAnalyzer.ps1` opens a requirement selection window and an AI-processing confirmation
+- `business-req-analyzer.ps1` opens a requirement selection window and an AI-processing confirmation
   dialog on this machine; both must be run in an STA session, which is how the Analyzers page already
   launches `pwsh.exe` (same as the Reports page). Both windows are `Topmost` and self-activate on load
   so they don't get stuck hidden behind other windows when launched from a background process; the
@@ -87,7 +100,7 @@ summary row scope/order and other base fields; it no longer fetches these two fi
 separately. An unmatched work item ID fails
 the refresh explicitly rather than mixing data from different items.
 
-All fetching, joins, and calculations live in `Daily-Status.ps1`. The API only runs
+All fetching, joins, and calculations live in `daily-status.ps1`. The API only runs
 that script and serves its JSON snapshot; the browser formats the resulting cells.
 No Excel installation or ImportExcel module is needed for this dashboard.
 It uses `ado-config.ps1` and the verified IDs of these saved queries in that project:
@@ -96,7 +109,8 @@ It uses `ado-config.ps1` and the verified IDs of these saved queries in that pro
 - `Design(Build) PBIs - Status Reporting`
 - `Build PBIs(Excl Integrations)`
 
-The query IDs are in `$queryDefinitions` in `Daily-Status.ps1`. If a query is recreated
+The query IDs, task title prefixes, custom field names, time zone and working week are in
+`config/daily-status-settings.psd1` (each with its purpose on its right). If a query is recreated
 or the configured project changes, update its ID there. Looking up the verified IDs
 directly avoids traversing every unrelated saved-query folder on each refresh.
 
@@ -107,7 +121,7 @@ in first-seen query order, matching the workbook's flat export. Rich-text ADO fi
 are displayed as decoded text with paragraph breaks, not HTML markup. It only reads ADO.
 Missing/inaccessible queries, ambiguous field names, inaccessible items, or API failures
 fail the refresh explicitly. A successful refresh atomically replaces
-`Reports\Daily-Status.json` (ignored by Git). Failed/stopped refreshes leave the last
+`output\reports\DailyStatus.json` (ignored by Git). Failed/stopped refreshes leave the last
 successful snapshot unchanged, with a failure message. The snapshot retains its
 original timestamp internally. A running refresh survives navigation while the server is running.
 
@@ -133,7 +147,7 @@ Workbook calculation rules:
 Standalone:
 
 ```powershell
-pwsh -NoProfile -File .\Daily-Status.ps1
+pwsh -NoProfile -File .\server\scripts\reports\daily-status.ps1
 ```
 
 For offline verification, pass `-SourceDataPath <snapshot.json> -AsOfDate 2026-11-13
@@ -154,10 +168,10 @@ Windows voice typing, microphone permission, and potentially internet access. Wi
 speech service and language support; AI analysis still uses the configured model provider.
 
 Start the VS Code Copilot Bridge, then click **Business Requirement Analyzer** → **Generate** on
-the **Analyzers** page. To run it standalone instead, start the Copilot Bridge and run from this folder:
+the **Analyzers** page. To run it standalone instead, start the Copilot Bridge and run from the repository root:
 
 ```powershell
-pwsh -STA -File .\BusinessReqAnalyzer.ps1
+pwsh -STA -File .\server\scripts\analyzers\business-req-analyzer.ps1
 ```
 
 The script uses `ado-config.ps1` for Azure DevOps sign-in. It lists Business
@@ -165,7 +179,7 @@ Requirement work items in a searchable dropdown showing ID, title, area path and
 `GAP_ADF`. Type directly in the dropdown to filter these values. Architecture is
 **not automatically filtered** because its ADO field
 or tag has not been specified; filter the dropdown manually. The selected item
-and its immediate parent are analyzed using `BusinessReqAnalyzer-Prompt.md`,
+and its immediate parent are analyzed using `business-req-analyzer-prompt.md`,
 which directs the model to:
 1. Restate the requirement in its own words from the available fields.
 2. Write Fit/Gap as prose covering the whole requirement, not field citations.
@@ -184,7 +198,7 @@ which directs the model to:
    exists at all.
 5. For Complexity, rate every piece named in Customization Required (the
    Option 1 remainder, if any, and the Option 2 full alternative) against
-   the type-specific criteria, floors and uplifts in `server\Prompts\WRICEF.md`,
+   the type-specific criteria, floors and uplifts in `server\prompts\wricef.md`,
    presenting the two routes as separate paragraphs (without the Option 1/2
    labels) and stating a definite tier for each rather than defaulting to
    "Undetermined". It then renders a **WRICEF Objects by Complexity** table
@@ -196,7 +210,7 @@ which directs the model to:
 
 The script asks for confirmation before sending their contents to Copilot
 Bridge, which may forward them to a model provider. It displays the response,
-saves it as `Analyzers\BusinessReqAnalysis_<id>_<title>_<timestamp>.md` (downloadable from the
+saves it as `output\analyzers\BusinessReqAnalysis_<id>_<Title>_<timestamp>.md` (downloadable from the
 Analyzers page), and does not update ADO. The saved file keeps the model's Markdown as-is, including
 any tables (e.g. **WRICEF Objects by Complexity**); paste those tables into Excel, or use Excel's
 Data > Get Data > From File > From Markdown (or a Markdown-to-Excel converter), to turn them into a
@@ -213,7 +227,7 @@ inaccessible parent items stop the run rather than producing a partial analysis.
 
 ### Defect bug analysis
 
-`defectAnalyser.ps1` finalizes FUT and SIT Patterns independently. It sends each phase's labels,
+`defect-analyser.ps1` finalizes FUT and SIT Patterns independently. It sends each phase's labels,
 counts, Themes, and representative root-cause evidence to the Copilot Bridge, which assigns short,
 generic labels of at most 5 words and 40 characters, with no more than 10 Patterns per phase. Every
 bug is assigned a Pattern; when evidence is unavailable or classification fails, it uses the

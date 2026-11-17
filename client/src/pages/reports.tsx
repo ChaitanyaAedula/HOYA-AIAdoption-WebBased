@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type ReportInfo } from "../api/client";
-import { StreamOutput, type StreamLine } from "../components/StreamOutput";
+import { StreamOutput, type StreamLine } from "../components/stream-output";
 
 interface ReportFile {
   name: string;

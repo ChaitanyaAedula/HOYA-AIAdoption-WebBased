@@ -1,5 +1,5 @@
 <#
-    defectAnalyser.ps1 — Defect (Bug) analysis report with separate FUT/SIT detail and analysis sheets.
+    defect-analyser.ps1 — Defect (Bug) analysis report with separate FUT/SIT detail and analysis sheets.
 
     Uses Priority, current State, Root Cause Details (AI-classified into recurring Theme/Pattern),
     Bug Type, Wave, FDS ID, Reopened, and Approved-to-Code-Check-in time. Pulls -WorkItemType (default "Bug") work items
@@ -13,7 +13,7 @@
     All counting, percentages and distribution breakdowns are computed in plain PowerShell, not by
     the AI.
 
-    The ONLY output is one Excel workbook — Analyzers\DefectBugAnalysis_<Category>_<timestamp>.xlsx —
+    The ONLY output is one Excel workbook — analyzers\DefectBugAnalysis_<Category>_<timestamp>.xlsx —
     with "FUT Bug Data" and "SIT Bug Data" detail sheets; separate phase analysis sheets with
     phase-specific KPIs, large count-based charts, grounded key findings, and interactive Excel
     PivotTables for Priority × State, Area Path × Priority/State, Bug Type × Priority,
@@ -31,12 +31,12 @@
     ASSUMPTIONS / CUSTOM FIELDS — confirm these against your project's actual field list if results
     look wrong (Azure DevOps > Project Settings > Process, or GET .../_apis/wit/fields):
 
-    - RootCauseDetailsFieldName is RootCauseAnalysis_ADF (confirmed). Note that Auto-Release-Note.ps1
-      and Auto-Deployment-Note.ps1 elsewhere in this folder use a differently named field,
+    - RootCauseDetailsFieldName is RootCauseAnalysis_ADF (confirmed).     Note that auto-release-note.ps1
+          and auto-deployment-note.ps1 elsewhere in this folder use a differently named field,
       Custom.RootCauseDetails_ADF, for what looks like the same concept — if this script's Root
       Cause Details column ever comes back empty, check whether your project actually has both
       fields and only one is populated on Bug work items.
-    - Microsoft.VSTS.CMMI.RootCause (also used in Auto-Release-Note.ps1) is the standard categorical
+    - Microsoft.VSTS.CMMI.RootCause (also used in auto-release-note.ps1) is the standard categorical
       "Root Cause" field (values like "Coding Error", "Configuration", "Data", "Design", ...); bugs
       are filtered server-side (in the WIQL query) to -RootCauseCategoryFilter. Pass an empty string
       to disable this filter and include every Root Cause category.
@@ -46,11 +46,11 @@
       starting date for fixing-time calculations.
     - BugType_ADF is the Bug Type field; if it is unavailable or blank, the
       report labels the value as unspecified rather than using Area Path as a misleading proxy.
-    - Wave: tries FUTWAVE_ADF first (already used for FUT Wave on PBIs in CAR-Report-Helper.ps1 in
+    - Wave: tries FUTWAVE_ADF first (already used for FUT Wave on PBIs in car-report-helper.ps1 in
       this folder), then a field literally named "Wave", then a "Wave <n>"-style tag, before leaving
       the column blank.
     - FDS: uses FDSId_ADF when present; if blank, falls back to the same title-parsing heuristic as
-      CAR-Report-Helper.ps1's Get-FdsId (e.g. "O2C_02", "SCM_12") applied to the bug's title.
+      car-report-helper.ps1's Get-FdsId (e.g. "O2C_02", "SCM_12") applied to the bug's title.
 #>
 
 param(
@@ -162,7 +162,7 @@ Every SourceId must appear exactly once, and FinalPattern must be a non-empty st
 
 $script:DefectAnalyserStage = 'starting'
 trap {
-    [Console]::Error.WriteLine("defectAnalyser.ps1 failed during ${script:DefectAnalyserStage}: $($_.Exception.Message)")
+    [Console]::Error.WriteLine("defect-analyser.ps1 failed during ${script:DefectAnalyserStage}: $($_.Exception.Message)")
     if ($_.InvocationInfo.ScriptLineNumber) {
         [Console]::Error.WriteLine("Location: $($_.InvocationInfo.ScriptName):$($_.InvocationInfo.ScriptLineNumber)")
     }
@@ -225,7 +225,7 @@ function Get-DefectPhase {
     return 'Other'
 }
 
-# Mirrors CAR-Report-Helper.ps1's Get-FdsId; used only when FDSId_ADF is blank.
+# Mirrors car-report-helper.ps1's Get-FdsId; used only when FDSId_ADF is blank.
 function Get-FdsIdFromText {
     param([AllowEmptyString()][string]$Text)
     if ([string]::IsNullOrWhiteSpace($Text)) { return '' }
@@ -381,7 +381,7 @@ function Confirm-AIProcessing {
     param([int]$BugCount)
     Add-Type -AssemblyName PresentationFramework
     # An invisible, topmost owner keeps this confirmation from opening behind other windows since it
-    # may be spawned from a background process (same approach as BusinessReqAnalyzer.ps1).
+    # may be spawned from a background process (same approach as business-req-analyzer.ps1).
     $owner = New-Object System.Windows.Window
     $owner.Width = 0
     $owner.Height = 0
@@ -919,7 +919,7 @@ if (!$SkipClassification) {
         throw 'BridgeUrl must be a local HTTP URL without credentials, query, or fragment.'
     }
     if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
-        throw 'Run this script in an STA session, for example: pwsh -STA -File .\defectAnalyser.ps1'
+        throw 'Run this script in an STA session, for example: pwsh -STA -File .\defect-analyser.ps1'
     }
     if ($MaxBugsPerBatch -lt 1) { throw 'MaxBugsPerBatch must be at least 1.' }
 }
@@ -929,7 +929,7 @@ if (!$SkipClassification) {
 # ============================================================
 Write-AnalyserProgress -Status 'Azure DevOps authentication (ado-config.ps1)' -Percent 2
 Write-Host 'Loading Azure DevOps authentication...' -ForegroundColor Cyan
-. "$PSScriptRoot\ado-config.ps1"
+. "$PSScriptRoot\..\config\ado-config.ps1"
 if ([string]::IsNullOrWhiteSpace($Organization) -or [string]::IsNullOrWhiteSpace($Project) -or !$Headers) {
     throw 'ado-config.ps1 must provide Organization, Project and authenticated Headers.'
 }
@@ -1265,13 +1265,22 @@ if (!$SkipClassification) {
 # 7. BUILD THE SINGLE EXCEL WORKBOOK
 # ============================================================
 Write-AnalyserProgress -Status 'Building Excel workbook' -Percent 85
-$analyzersFolder = Join-Path $PSScriptRoot 'Analyzers'
+$analyzersFolder = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\output\analyzers'))
 if (!(Test-Path -LiteralPath $analyzersFolder)) {
     New-Item -ItemType Directory -Path $analyzersFolder -Force | Out-Null
 }
 $timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+function ConvertTo-PascalCase {
+    param([string]$Text)
+    # 'coding error' -> 'CodingError'; a word that already mixes cases keeps its inner capitals.
+    $words = @([regex]::Split([string]$Text, '[^A-Za-z0-9]+') | Where-Object { $_ })
+    return (@($words | ForEach-Object {
+        if ($_ -cmatch '^[A-Z0-9]+$' -or $_ -cmatch '^[a-z0-9]+$') { $_.Substring(0, 1).ToUpperInvariant() + $_.Substring(1).ToLowerInvariant() }
+        else { $_.Substring(0, 1).ToUpperInvariant() + $_.Substring(1) }
+    }) -join '')
+}
 $categoryLabelRaw = if ([string]::IsNullOrWhiteSpace($RootCauseCategoryFilter)) { 'AllRootCauses' } else { $RootCauseCategoryFilter }
-$categoryLabel = ($categoryLabelRaw -replace '[^A-Za-z0-9]+', '')
+$categoryLabel = ConvertTo-PascalCase $categoryLabelRaw
 if ([string]::IsNullOrWhiteSpace($categoryLabel)) { $categoryLabel = 'Filtered' }
 
 $outputFileName = "DefectBugAnalysis_${categoryLabel}_$timestamp.xlsx"

@@ -1,27 +1,27 @@
 param(
 	[ValidateRange(1, 1)][int]$RunCount = 1,
-	[ValidateRange(1, 500)][int]$RunLookupCount = 15,
-	[string]$TimeZoneId = 'Singapore Standard Time',
-	[ValidateSet('Excel', 'Csv')][string]$ReportFormat = 'Excel',
-	[string]$DevBranchName = 'Dev',
-	[ValidateRange(1, 10000)][int]$MaxSourceSearch = 500,
+	[ValidateRange(1, 500)][int]$RunLookupCount,
+	[string]$TimeZoneId,
+	[ValidateSet('Excel', 'Csv')][string]$ReportFormat,
+	[string]$DevBranchName,
+	[ValidateRange(1, 10000)][int]$MaxSourceSearch,
 	[string[]]$PipelineNames,
 	[switch]$SelectPipelines = $true,
-	[string]$ReleaseNoteTitle = 'HOYA Release Notes',
+	[string]$ReleaseNoteTitle,
 	[string]$PreparedBy = '',
 	[hashtable]$EnvironmentUrls = @{},
 	[array]$KnownIssues = @(),
 	[array]$DataMigration = @(),
 	# SharePoint list that holds Known issues / Prerequisites per changeset, keyed by the selected
-	# runs' changesets; same list/columns Auto-Deployment-Note.ps1 reads from.
-	[string]$SharePointSiteUrl = 'https://hoyagw.sharepoint.com/sites/GlobalERP-SynergyJointTeam',
-	[string]$SharePointListName = 'HOYA-ChangesetLibrary',
+	# runs' changesets; same list/columns auto-deployment-note.ps1 reads from.
+	[string]$SharePointSiteUrl,
+	[string]$SharePointListName,
 	# Tenant that owns the SharePoint site (hoya.com); the Az login used for ADO may be in another tenant.
-	[string]$SharePointTenantId = 'bf781f77-403a-41b0-bc8d-aef742fcc54e',
-	[string]$SharePointChangesetField = 'ChangesetNumber',
-	[string]$SharePointKnownIssuesField = 'KnownIssues',
-	[string]$SharePointPrerequisitesField = 'Prerequisites',
-	[ValidateSet('Graph', 'SharePointRest')][string]$SharePointApi = 'Graph',
+	[string]$SharePointTenantId,
+	[string]$SharePointChangesetField,
+	[string]$SharePointKnownIssuesField,
+	[string]$SharePointPrerequisitesField,
+	[ValidateSet('Graph', 'SharePointRest')][string]$SharePointApi,
 	[switch]$SkipSharePointLookup
 )
 
@@ -38,21 +38,29 @@ trap {
 	exit 1
 }
 
-$ConfiguredEnvironmentUrls = @{
-	'SIT' = 'https://hsoglobal-sit.sandbox.operations.dynamics.com/'
-	'TST1' = 'https://hsoglobal-tst1.sandbox.operations.dynamics.com/'
-	'DM' = 'https://hsoglobal-dm.sandbox.operations.dynamics.com/'
-	'PRE-GOLD' = 'https://hsoglobal-pregold.sandbox.operations.dynamics.com/'
-	'GOLD' = 'https://hsoglobal-gold.sandbox.operations.dynamics.com/'
+# Defaults live in deployment-settings.psd1; a command-line parameter overrides the file.
+$SettingsPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\config\deployment-settings.psd1'))
+if (!(Test-Path -LiteralPath $SettingsPath -PathType Leaf)) { throw "Settings file not found: $SettingsPath" }
+$Settings = Import-PowerShellDataFile -LiteralPath $SettingsPath
+foreach ($SettingMap in @(
+	@('SharePointSiteUrl', 'SharePoint', 'SiteUrl'), @('SharePointListName', 'SharePoint', 'ListName'), @('SharePointTenantId', 'SharePoint', 'TenantId'), @('SharePointApi', 'SharePoint', 'Api'),
+	@('SharePointChangesetField', 'Columns', 'Changeset'), @('SharePointKnownIssuesField', 'Columns', 'KnownIssues'), @('SharePointPrerequisitesField', 'Columns', 'Prerequisites'),
+	@('DevBranchName', 'Common', 'DevBranchName'), @('MaxSourceSearch', 'Common', 'MaxSourceSearch'), @('ReportFormat', 'Common', 'ReportFormat'),
+	@('TimeZoneId', 'Release', 'TimeZoneId'), @('ReleaseNoteTitle', 'Release', 'NoteTitle'), @('RunLookupCount', 'Release', 'RunLookupCount')
+)) {
+	$SettingName, $SettingSection, $SettingKey = $SettingMap
+	if ($PSBoundParameters.ContainsKey($SettingName)) { continue }
+	$SettingSource = $Settings[$SettingSection]
+	if ($SettingSource -isnot [hashtable] -or !$SettingSource.ContainsKey($SettingKey)) { throw "Setting '$SettingSection.$SettingKey' is missing from $SettingsPath and -$SettingName was not supplied." }
+	Set-Variable -Name $SettingName -Value $SettingSource[$SettingKey]
 }
-$EnvironmentUrlAliases = @{
-	'FUT' = 'TST1'
-	'FUTTST1' = 'TST1'
-	'TST1ORFUT' = 'TST1'
-	'HSOGLOBALTST1' = 'TST1'
-	'HSOGLOBALDM' = 'DM'
-	'HSOGLOBALPREGOLD' = 'PRE-GOLD'
-	'HSOGLOBALGOLD' = 'GOLD'
+
+$ConfiguredEnvironmentUrls = @{}
+$EnvironmentUrlAliases = @{}
+if ($Settings.Environments -isnot [hashtable] -or $Settings.Environments.Count -eq 0) { throw "Setting 'Environments' is missing or empty in $SettingsPath." }
+foreach ($EnvironmentName in $Settings.Environments.Keys) {
+	$ConfiguredEnvironmentUrls[[string]$EnvironmentName] = [string]$Settings.Environments[$EnvironmentName].Url
+	foreach ($Alias in @($Settings.Environments[$EnvironmentName].Aliases)) { $EnvironmentUrlAliases[[string]$Alias] = [string]$EnvironmentName }
 }
 foreach ($EnvironmentUrlName in $EnvironmentUrls.Keys) {
 	$ConfiguredEnvironmentUrls[[string]$EnvironmentUrlName] = [string]$EnvironmentUrls[$EnvironmentUrlName]
@@ -968,7 +976,7 @@ function Get-ReleaseNoteIteration {
 	param([AllowEmptyString()][string]$IterationPath)
 
 	if ([string]::IsNullOrWhiteSpace($IterationPath)) { return '' }
-	# Same short environment/phase labels defectAnalyser.ps1 derives from Iteration Path (FUT/SIT),
+	# Same short environment/phase labels defect-analyser.ps1 derives from Iteration Path (FUT/SIT),
 	# plus DM since it also appears as an iteration/environment name in this project.
 	if ($IterationPath -match '(?i)\bFUT\b') { return 'FUT' }
 	if ($IterationPath -match '(?i)\bSIT\b') { return 'SIT' }
@@ -1019,7 +1027,7 @@ function Get-AdoDevSourceChanges {
 		[Parameter(Mandatory)][AllowEmptyCollection()][array]$BranchPaths,
 		[Parameter(Mandatory)][System.Collections.IDictionary]$HistoryCache,
 		[System.Collections.IDictionary]$CollectionCache,
-		[string]$DevBranchName = 'Dev',
+		[string]$DevBranchName,
 		[ValidateRange(1, 10000)][int]$MaxSourceSearch = 500
 	)
 
@@ -1344,7 +1352,7 @@ function Get-PipelineChangesReport {
 		[Parameter(Mandatory)][string]$BaseUrl,
 		[Parameter(Mandatory)][System.Collections.IDictionary]$Headers,
 		[Parameter(Mandatory)][System.TimeZoneInfo]$TimeZone,
-		[string]$DevBranchName = 'Dev',
+		[string]$DevBranchName,
 		[ValidateRange(1, 10000)][int]$MaxSourceSearch = 500
 	)
 
@@ -1803,7 +1811,7 @@ function Export-WordReleaseNotes {
 				}
 				$Name = ([string]$Group.Name -replace '[\\/:*?"<>|\s-]+', '_' -replace '_+', '_' -replace '^_+|_+$', '')
 				$Name = $Name.Substring(0, [Math]::Min(80, $Name.Length))
-				$Path = Join-Path (Split-Path $PathBase -Parent) "${Name}_RelNotes_${FileTimestamp}.docx"
+				$Path = Join-Path (Split-Path $PathBase -Parent) ("${Name}_RelNotes_${FileTimestamp}.docx")
 				$Document.SaveAs2($Path, 12)
 				if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Word release note was not created: $Path" }
 				$Path
@@ -1834,7 +1842,7 @@ if ($ReportFormat -eq 'Excel') {
 
 $ReleaseNoteStage = 'Azure DevOps authentication (ado-config.ps1)'
 Write-Host 'Loading Azure DevOps authentication...' -ForegroundColor Cyan
-. "$PSScriptRoot\ado-config.ps1"
+. "$PSScriptRoot\..\config\ado-config.ps1"
 
 if ([string]::IsNullOrWhiteSpace($Organization) -or [string]::IsNullOrWhiteSpace($Project) -or !$Headers) {
 	throw 'ado-config.ps1 must provide Organization, Project, and authenticated Headers.'
@@ -1877,7 +1885,7 @@ else {
 }
 
 $ReleaseNoteStage = 'preparing the Reports folder'
-$ReportsFolder = Join-Path $PSScriptRoot 'Reports'
+$ReportsFolder = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\output\reports'))
 if (!(Test-Path $ReportsFolder)) {
 	$null = New-Item -Path $ReportsFolder -ItemType Directory -Force
 }

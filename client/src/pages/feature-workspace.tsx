@@ -8,8 +8,8 @@ import {
   type GenerationEntry,
   type RunnerInfo,
 } from "../api/client";
-import { DocEditor } from "../components/DocEditor";
-import { StreamOutput, type StreamLine } from "../components/StreamOutput";
+import { DocEditor } from "../components/doc-editor";
+import { StreamOutput, type StreamLine } from "../components/stream-output";
 
 interface TokenCounts {
   promptTokens: number;

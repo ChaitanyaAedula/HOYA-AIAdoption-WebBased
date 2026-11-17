@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, type ProjectSummary } from "../api/client";
-import { useProjectContext } from "../components/ProjectContext";
+import { useProjectContext } from "../components/project-context";
 
 export function Dashboard() {
   const navigate = useNavigate();

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
-import { MarkdownView } from "./MarkdownView";
+import { MarkdownView } from "./markdown-view";
 
 interface Props {
   path: string; // projects/-relative

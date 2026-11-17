@@ -1,41 +1,72 @@
 param(
-	[string]$SiteUrl = 'https://hoyagw.sharepoint.com/sites/GlobalERP-SynergyJointTeam',
-	[string]$ListName = 'HOYA-ChangesetLibrary',
+	[string]$SiteUrl,
+	[string]$ListName,
 	# Tenant that owns the SharePoint site (hoya.com); the Az login used for ADO may be in another tenant.
-	[string]$SharePointTenantId = 'bf781f77-403a-41b0-bc8d-aef742fcc54e',
-	[string]$ChangesetField = 'ChangesetNumber',
-	[string]$CreatedOnField = 'CreatedOn',
-	[string]$MergeDateField = 'MergeDate',
-	[string]$DeploymentField = 'DeploymentStatus',
+	[string]$SharePointTenantId,
+	[string]$ChangesetField,
+	[string]$CreatedOnField,
+	[string]$MergeDateField,
+	[string]$DeploymentField,
 	# SharePoint columns that feed the Known issues and Prerequisites sections of the Word note.
-	[string]$KnownIssuesField = 'KnownIssues',
-	[string]$PrerequisitesField = 'Prerequisites',
+	[string]$KnownIssuesField,
+	[string]$PrerequisitesField,
 	# Optional columns searched (in order) for an ADO ID. None of the list's current columns hold one
 	# (Title is only a date), so by default the ADO ID comes from the changeset's linked work items.
-	[string[]]$AdoIdFields = @(),
+	[string[]]$AdoIdFields,
 	# The first capture group (or the whole match) is used as the ADO ID.
-	[string]$AdoIdPattern = '(?<!\d)(\d{3,8})(?!\d)',
-	[string]$TimeZoneId = 'India Standard Time',
+	[string]$AdoIdPattern,
+	[string]$TimeZoneId,
 	[Nullable[datetime]]$ReportDate,
-	[ValidateSet('Excel', 'Csv')][string]$ReportFormat = 'Excel',
-	[string]$DevBranchName = 'Dev',
-	[ValidateRange(1, 10000)][int]$MaxSourceSearch = 500,
-	[ValidateSet('Graph', 'SharePointRest')][string]$SharePointApi = 'Graph',
+	[ValidateSet('Excel', 'Csv')][string]$ReportFormat,
+	[string]$DevBranchName,
+	[ValidateRange(1, 10000)][int]$MaxSourceSearch,
+	[ValidateSet('Graph', 'SharePointRest')][string]$SharePointApi,
 	[switch]$SkipWordNote,
-	[string]$DeploymentNoteTitle = 'HOYA Deployment Notes',
+	[string]$DeploymentNoteTitle,
 	[string]$DeploymentVersion = '',
 	# Planned deployment date shown in the note; defaults to the report date (today).
 	[Nullable[datetime]]$PlannedDeploymentDate,
 	[string]$PreparedBy = '',
 	# Explicit environment override; when blank, values are read from Deployment Planned In.
 	[string]$Environment = '',
-	[string]$DeploymentPlannedInField = 'Deployment Planned In',
+	[string]$DeploymentPlannedInField,
 	[hashtable]$EnvironmentUrls = @{},
 	[array]$KnownIssues = @(),
 	[array]$DataMigration = @()
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Defaults live in deployment-settings.psd1; a command-line parameter overrides the file.
+$SettingsPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\config\deployment-settings.psd1'))
+if (!(Test-Path -LiteralPath $SettingsPath -PathType Leaf)) { throw "Settings file not found: $SettingsPath" }
+$Settings = Import-PowerShellDataFile -LiteralPath $SettingsPath
+foreach ($SettingMap in @(
+	@('SiteUrl', 'SharePoint', 'SiteUrl'), @('ListName', 'SharePoint', 'ListName'), @('SharePointTenantId', 'SharePoint', 'TenantId'), @('SharePointApi', 'SharePoint', 'Api'),
+	@('AdoIdFields', 'Deployment', 'AdoIdFields'), @('AdoIdPattern', 'Deployment', 'AdoIdPattern'),
+	@('ChangesetField', 'Columns', 'Changeset'), @('KnownIssuesField', 'Columns', 'KnownIssues'), @('PrerequisitesField', 'Columns', 'Prerequisites'),
+	@('DevBranchName', 'Common', 'DevBranchName'), @('MaxSourceSearch', 'Common', 'MaxSourceSearch'), @('ReportFormat', 'Common', 'ReportFormat'),
+	@('TimeZoneId', 'Deployment', 'TimeZoneId'), @('DeploymentNoteTitle', 'Deployment', 'NoteTitle'),
+	@('CreatedOnField', 'Deployment.Columns', 'CreatedOn'), @('MergeDateField', 'Deployment.Columns', 'MergeDate'),
+	@('DeploymentField', 'Deployment.Columns', 'DeploymentStatus'), @('DeploymentPlannedInField', 'Deployment.Columns', 'DeploymentPlannedIn')
+)) {
+	$Name, $Section, $Key = $SettingMap
+	$Source = $Settings
+	foreach ($Part in $Section.Split('.')) { $Source = $(if ($Source -is [hashtable]) { $Source[$Part] } else { $null }) }
+	if ($PSBoundParameters.ContainsKey($Name)) { continue }
+	if ($Source -isnot [hashtable] -or !$Source.ContainsKey($Key)) { throw "Setting '$Section.$Key' is missing from $SettingsPath and -$Name was not supplied." }
+	Set-Variable -Name $Name -Value $Source[$Key]
+}
+
+# Columns read directly (not exposed as parameters).
+$DeploymentColumns = $Settings.Deployment.Columns
+foreach ($Key in 'MainBranchChangeset', 'Workstream', 'FDDNumber', 'MergeStatus') {
+	if ($DeploymentColumns -isnot [hashtable] -or !$DeploymentColumns.ContainsKey($Key)) { throw "Setting 'Deployment.Columns.$Key' is missing from $SettingsPath." }
+}
+$MainBranchChangesetField = [string]$DeploymentColumns.MainBranchChangeset
+$WorkstreamField = [string]$DeploymentColumns.Workstream
+$FddNumberField = [string]$DeploymentColumns.FDDNumber
+$MergeStatusField = [string]$DeploymentColumns.MergeStatus
 
 function Write-DeploymentProgress {
 	param(
@@ -48,29 +79,20 @@ function Write-DeploymentProgress {
 
 Write-DeploymentProgress -Percent 0 -Status 'Starting deployment notes; loading helper functions.'
 
-$ConfiguredEnvironmentUrls = @{
-	'SIT' = 'https://hsoglobal-sit.sandbox.operations.dynamics.com/'
-	'TST1' = 'https://hsoglobal-tst1.sandbox.operations.dynamics.com/'
-	'DM' = 'https://hsoglobal-dm.sandbox.operations.dynamics.com/'
-	'PRE-GOLD' = 'https://hsoglobal-pregold.sandbox.operations.dynamics.com/'
-	'GOLD' = 'https://hsoglobal-gold.sandbox.operations.dynamics.com/'
-}
-$EnvironmentUrlAliases = @{
-	'FUT' = 'TST1'
-	'FUTTST1' = 'TST1'
-	'TST1ORFUT' = 'TST1'
-	'HSOGLOBALTST1' = 'TST1'
-	'HSOGLOBALDM' = 'DM'
-	'HSOGLOBALPREGOLD' = 'PRE-GOLD'
-	'HSOGLOBALGOLD' = 'GOLD'
+$ConfiguredEnvironmentUrls = @{}
+$EnvironmentUrlAliases = @{}
+if ($Settings.Environments -isnot [hashtable] -or $Settings.Environments.Count -eq 0) { throw "Setting 'Environments' is missing or empty in $SettingsPath." }
+foreach ($EnvironmentName in $Settings.Environments.Keys) {
+	$ConfiguredEnvironmentUrls[[string]$EnvironmentName] = [string]$Settings.Environments[$EnvironmentName].Url
+	foreach ($Alias in @($Settings.Environments[$EnvironmentName].Aliases)) { $EnvironmentUrlAliases[[string]$Alias] = [string]$EnvironmentName }
 }
 foreach ($EnvironmentUrlName in $EnvironmentUrls.Keys) {
 	$ConfiguredEnvironmentUrls[[string]$EnvironmentUrlName] = [string]$EnvironmentUrls[$EnvironmentUrlName]
 }
 $EnvironmentUrls = $ConfiguredEnvironmentUrls
 
-# Reuse the ADO helpers from Auto-Release-Note.ps1 without running that script.
-$ReleaseNoteScript = Join-Path $PSScriptRoot 'Auto-Release-Note.ps1'
+# Reuse the ADO helpers from auto-release-note.ps1 without running that script.
+$ReleaseNoteScript = Join-Path $PSScriptRoot 'auto-release-note.ps1'
 if (!(Test-Path -LiteralPath $ReleaseNoteScript -PathType Leaf)) { throw "Required helper script not found: $ReleaseNoteScript" }
 $ParseErrors = $null
 $ReleaseNoteAst = [System.Management.Automation.Language.Parser]::ParseFile($ReleaseNoteScript, [ref]$null, [ref]$ParseErrors)
@@ -82,17 +104,11 @@ $HelperNames = @(
 	'Add-ReleaseNoteParagraph', 'Add-ReleaseNoteTable', 'Get-ReleaseNoteSummaryRows',
 	'Get-ReleaseNotePreparedBy', 'Get-ReleaseNoteEnvironmentRows', 'Get-ReleaseNoteIteration', 'Export-WordReleaseNotes'
 )
-# Wording applied only to this script's copy of the Word generator; Auto-Release-Note.ps1 is not modified.
-# Prerequisites are now a built-in section of Export-WordReleaseNotes (shared with Auto-Release-Note.ps1's
-# own SharePoint lookup), so only cosmetic deployment-note wording needs patching here.
-$DeploymentWording = [ordered]@{
-	"'Release Summary'" = "'Deployment Summary'"
-	'Release Version:' = 'Deployment Version:'
-	'Release Date:' = 'Planned Deployment Date:'
-	'Feature ID and Name release details' = 'Feature ID and Name deployment details'
-	'_RelNotes_' = '_DeploymentNotes_'
-	'Word release note was not created' = 'Word deployment note was not created'
-}
+# Wording applied only to this script's copy of the Word generator; auto-release-note.ps1 is not modified.
+# The replacements come from deployment-settings.psd1 (Deployment.Wording).
+if ($Settings.Deployment -isnot [hashtable] -or !$Settings.Deployment.Wording) { throw "Setting 'Deployment.Wording' is missing from $SettingsPath." }
+$DeploymentWording = [ordered]@{}
+foreach ($Replacement in @($Settings.Deployment.Wording)) { $DeploymentWording[[string]$Replacement.From] = [string]$Replacement.To }
 $HelperFunctions = @($ReleaseNoteAst.FindAll({ param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -in $HelperNames }, $true))
 foreach ($HelperName in $HelperNames) {
 	$Definition = $HelperFunctions | Where-Object Name -EQ $HelperName | Select-Object -First 1
@@ -100,7 +116,7 @@ foreach ($HelperName in $HelperNames) {
 	$HelperText = $Definition.Extent.Text
 	if ($HelperName -eq 'Export-WordReleaseNotes') {
 		foreach ($Original in $DeploymentWording.Keys) {
-			if (!$HelperText.Contains($Original)) { throw "Expected text '$Original' was not found in $HelperName; Auto-Release-Note.ps1 changed." }
+			if (!$HelperText.Contains($Original)) { throw "Expected text '$Original' was not found in $HelperName; auto-release-note.ps1 changed." }
 			$HelperText = $HelperText.Replace($Original, $DeploymentWording[$Original])
 		}
 	}
@@ -500,7 +516,7 @@ if ($ReportFormat -eq 'Excel') {
 }
 
 Write-DeploymentProgress -Percent 10 -Status 'Authenticating to Azure DevOps; complete any sign-in prompt.'
-. "$PSScriptRoot\ado-config.ps1"
+. "$PSScriptRoot\..\config\ado-config.ps1"
 if ([string]::IsNullOrWhiteSpace($Organization) -or [string]::IsNullOrWhiteSpace($Project) -or !$Headers) {
 	throw 'ado-config.ps1 must provide Organization, Project, and authenticated Headers.'
 }
@@ -537,7 +553,7 @@ foreach ($Item in $ListItems) {
 		Write-Warning "SharePoint item $($Item.Id) has no valid '$ChangesetField' value; skipped."
 		continue
 	}
-	$MainIds = @(Get-ChangesetNumbers (Get-ListValue $Item.Fields 'MainBranchchangeset'))
+	$MainIds = @(Get-ChangesetNumbers (Get-ListValue $Item.Fields $MainBranchChangesetField))
 	if ($MainIds.Count -eq 0) {
 		Write-Warning "SharePoint item $($Item.Id) has no valid Main Branch changeset; skipped."
 		continue
@@ -566,9 +582,9 @@ foreach ($Item in $ListItems) {
 		NameAdoId = $NameAdoId
 		CreatedOnText = Format-ReportTime $CreatedValue $TimeZone
 		MergeDateText = (Get-ListDay $MergeValue $TimeZone).ToString('yyyy-MM-dd')
-		Workstream = Join-ListValue (Get-ListValue $Item.Fields 'Workstream')
-		FDDNumber = Join-ListValue (Get-ListValue $Item.Fields 'FDDNumber')
-		MergeStatus = Join-ListValue (Get-ListValue $Item.Fields 'Mergestatus')
+		Workstream = Join-ListValue (Get-ListValue $Item.Fields $WorkstreamField)
+		FDDNumber = Join-ListValue (Get-ListValue $Item.Fields $FddNumberField)
+		MergeStatus = Join-ListValue (Get-ListValue $Item.Fields $MergeStatusField)
 		DeploymentPlannedIn = $DeploymentPlannedIn
 		KnownIssuesText = (Join-ListValue (Get-ListValue $Item.Fields $KnownIssuesField)).Trim()
 		PrerequisitesText = (Join-ListValue (Get-ListValue $Item.Fields $PrerequisitesField)).Trim()
@@ -640,11 +656,11 @@ foreach ($Candidate in $Candidates) {
 }
 
 Write-DeploymentProgress -Percent 85 -Status "Exporting $ReportFormat changeset report."
-$ReportsFolder = Join-Path $PSScriptRoot 'Reports'
+$ReportsFolder = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\output\reports'))
 if (!(Test-Path $ReportsFolder)) { $null = New-Item -Path $ReportsFolder -ItemType Directory -Force }
 $FileTimestamp = [System.TimeZoneInfo]::ConvertTime([DateTimeOffset]::UtcNow, $TimeZone).ToString('yyyyMMdd_HHmmss')
-$PathBase = Join-Path $ReportsFolder "Deployment_Changesets_${FileTimestamp}"
-$ExcelPath = Join-Path $ReportsFolder "deployment_Notes_${FileTimestamp}.xlsx"
+$PathBase = Join-Path $ReportsFolder "DeploymentChangesets_${FileTimestamp}"
+$ExcelPath = Join-Path $ReportsFolder "DeploymentNotes_${FileTimestamp}.xlsx"
 $ReportPath = Export-ChangesetReport -Rows $Rows.ToArray() -PathBase $PathBase -ExcelPath $ExcelPath -Format $ReportFormat
 
 $WordPaths = @()
@@ -664,7 +680,7 @@ if (!$SkipWordNote) {
 	}
 	if ([string]::IsNullOrWhiteSpace($DeploymentVersion)) { $DeploymentVersion = $TargetDay.ToString('yyyy-MM-dd') }
 	$PlannedDay = $(if ($null -ne $PlannedDeploymentDate) { ([datetime]$PlannedDeploymentDate).Date } else { $TargetDay })
-	# Shape the data like a pipeline run so the Word generator from Auto-Release-Note.ps1 can be reused.
+	# Shape the data like a pipeline run so the Word generator from auto-release-note.ps1 can be reused.
 	$NoteRun = [PSCustomObject]@{
 		RunId = 1; PipelineName = 'Deployment_Changesets'; BuildNumber = $DeploymentVersion
 		LastRun = $PlannedDay.ToString('yyyy-MM-dd') + ' 00:00:00'; Status = 'completed'; Result = 'succeeded'

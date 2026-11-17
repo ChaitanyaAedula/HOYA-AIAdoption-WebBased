@@ -8,8 +8,8 @@
     Run this once per machine. No npm install needed — zero dependencies.
 
 .EXAMPLE
-    .\Install-Bridge.ps1
-    .\Install-Bridge.ps1 -Port 3132   # use a different port if 3131 is taken
+    .\install-bridge.ps1
+    .\install-bridge.ps1 -Port 3132   # use a different port if 3131 is taken
 #>
 param(
     [int]$Port = 3131

@@ -13,7 +13,7 @@ const os = require("os");
 const LAUNCHER_PORT = 3030;
 const ROOT = __dirname;
 const IS_WIN = os.platform() === "win32";
-const BRIDGE_PS1 = path.join(ROOT, "tools", "vscode-copilot-bridge", "Install-Bridge.ps1");
+const BRIDGE_PS1 = path.join(ROOT, "tools", "vscode-copilot-bridge", "install-bridge.ps1");
 
 // ── Process / log state ───────────────────────────────────────────────────────
 let serverProc = null;
@@ -109,7 +109,7 @@ function killService(name) {
 // ── Copilot Bridge: install + open VS Code ────────────────────────────────────
 function installBridge() {
   if (bridgeProc) { pushLog("bridge", "Install already in progress…", "sys"); return; }
-  pushLog("bridge", "Running Install-Bridge.ps1…", "sys");
+  pushLog("bridge", "Running install-bridge.ps1…", "sys");
 
   const shell = IS_WIN ? "powershell" : "pwsh";
   const proc = spawn(shell, ["-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", BRIDGE_PS1], {

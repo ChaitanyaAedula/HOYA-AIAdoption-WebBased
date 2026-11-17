@@ -6,9 +6,9 @@ import { fileURLToPath } from "node:url";
 // so walk up three levels (lib → src → server) to reach it.
 export const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
-/** Resolve the projects root: explicit override → PROJECTS_ROOT env → {APP_ROOT}/projects. */
+/** Resolve the projects root: explicit override → PROJECTS_ROOT env → {APP_ROOT}/output/projects. */
 export function projectsRoot(override?: string): string {
-  return override ?? process.env.PROJECTS_ROOT ?? join(APP_ROOT, "projects");
+  return override ?? process.env.PROJECTS_ROOT ?? join(APP_ROOT, "output", "projects");
 }
 
 /** Resolve a single project folder under the projects root. */

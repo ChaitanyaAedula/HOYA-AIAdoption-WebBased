@@ -1,5 +1,5 @@
 param(
-	[string]$BranchPath = '$/HSO Global ERP/Trunk/Dev',
+	[string]$BranchPath,
 	[string]$OutputPath = ''
 )
 
@@ -19,12 +19,30 @@ trap {
 	[Console]::Error.WriteLine('Resolve the reported error and retry the report.')
 	exit 1
 }
+$CarReportStage = 'loading car-report-settings.psd1'
+$SettingsPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\config\car-report-settings.psd1'))
+if (!(Test-Path -LiteralPath $SettingsPath -PathType Leaf)) { throw "Settings file not found: $SettingsPath" }
+$CarSettings = Import-PowerShellDataFile -LiteralPath $SettingsPath
+foreach ($Section in @(
+	@($CarSettings, 'root', @('BranchPath', 'Pbi', 'FdsId')),
+	@($CarSettings.Pbi, 'Pbi', @('WorkItemType', 'ExcludedStates', 'FilterField', 'FilterValue', 'WaveField', 'MatchField', 'Fields')),
+	@($CarSettings.FdsId, 'FdsId', @('DataMigration', 'Aliases', 'Special', 'IgnoredPrefixes', 'GenericPattern', 'Fallback'))
+)) {
+	$SectionTable, $SectionName, $SectionKeys = $Section
+	foreach ($SectionKey in $SectionKeys) {
+		if ($SectionTable -isnot [hashtable] -or !$SectionTable.ContainsKey($SectionKey)) { throw "Setting '$SectionName.$SectionKey' is missing from $SettingsPath." }
+	}
+}
+if (!$PSBoundParameters.ContainsKey('BranchPath')) { $BranchPath = [string]$CarSettings.BranchPath }
+$PbiSettings = $CarSettings.Pbi
+$FdsSettings = $CarSettings.FdsId
+
 Write-Host 'Loading Azure DevOps authentication...' -ForegroundColor Cyan
-. "$PSScriptRoot\ado-config.ps1"
+. "$PSScriptRoot\..\config\ado-config.ps1"
 
 $CarReportStage = 'validating Azure DevOps configuration and branch path'
 if ([string]::IsNullOrWhiteSpace($Organization) -or [string]::IsNullOrWhiteSpace($Project) -or !$Headers -or [string]::IsNullOrWhiteSpace($BranchPath)) {
-	throw 'ado-config.ps1 must provide Organization, Project, authenticated Headers, and a TFVC BranchPath.'
+	throw 'ado-config.ps1 must provide Organization, Project and authenticated Headers, and BranchPath must be set in car-report-settings.psd1 or passed as -BranchPath.'
 }
 $CarReportStage = 'loading ImportExcel'
 if (!(Get-Module -ListAvailable -Name ImportExcel)) {
@@ -122,21 +140,38 @@ function Get-TfvcProjectMembership {
 function Get-FdsId {
 	param([AllowEmptyString()][string]$Text)
 
-	$O2cMatch = [regex]::Match($Text, '(?i)(?<![A-Z0-9])(?:O2C|OTC|0TC|02C)(?:[_-]?(\d{2}))?(?![A-Z0-9])')
-	if ($O2cMatch.Success) {
-		if ($O2cMatch.Groups[1].Success) { return "O2C_$($O2cMatch.Groups[1].Value)" }
-		return 'O2C'
+	foreach ($Alias in @($FdsSettings.Aliases)) {
+		$TokenPattern = (@($Alias.Tokens) | ForEach-Object { [regex]::Escape([string]$_) }) -join '|'
+		$AliasMatch = [regex]::Match($Text, "(?i)(?<![A-Z0-9])(?:$TokenPattern)(?:[_-]?(\d{2}))?(?![A-Z0-9])")
+		if ($AliasMatch.Success) {
+			if ($AliasMatch.Groups[1].Success) { return "$($Alias.Name)_$($AliasMatch.Groups[1].Value)" }
+			return [string]$Alias.Name
+		}
 	}
-	$Scm02Match = [regex]::Match($Text, '(?i)(?<![A-Z0-9])SCM[_-]02(?![A-Z0-9])')
-	if ($Scm02Match.Success) { return 'O2C_02' }
-	$IgnoredPrefixes = @('BUG', 'DEV', 'FUT', 'GLB', 'HGL', 'REL', 'SCM', 'SIT', 'UAT', 'UT')
-	$Matches = [regex]::Matches($Text, '(?i)(?<![A-Z0-9])(?<prefix>[A-Z][A-Z0-9]{1,5})[_-](?<number>\d{2})(?![A-Z0-9])')
+	foreach ($Special in @($FdsSettings.Special)) {
+		if ([regex]::IsMatch($Text, "(?i)(?<![A-Z0-9])$($Special.Pattern)(?![A-Z0-9])")) { return [string]$Special.Result }
+	}
+	$IgnoredPrefixes = @($FdsSettings.IgnoredPrefixes)
+	$Matches = [regex]::Matches($Text, [string]$FdsSettings.GenericPattern)
 	for ($Index = $Matches.Count - 1; $Index -ge 0; $Index--) {
 		$Prefix = [string]$Matches[$Index].Groups['prefix'].Value
 		if ($Prefix -in $IgnoredPrefixes) { continue }
 		return "$($Prefix.ToUpperInvariant())_$($Matches[$Index].Groups['number'].Value)"
 	}
 	return ''
+}
+
+function Resolve-AdoFieldReference {
+	param([Parameter(Mandatory)][array]$Fields, [Parameter(Mandatory)][string]$Name)
+
+	if ($Name -match '^System\.[A-Za-z0-9._]+$') { return $Name }
+	$Found = @($Fields | Where-Object { [string]$_.referenceName -match ('(?i)(^|\.)' + [regex]::Escape($Name) + '$') })
+	if ($Found.Count -ne 1 -or [string]::IsNullOrWhiteSpace([string]$Found[0].referenceName)) {
+		throw "Could not uniquely resolve the ADO field '$Name'."
+	}
+	$Reference = [string]$Found[0].referenceName
+	if ($Reference -notmatch '^[A-Za-z0-9._]+$') { throw "Unexpected ADO field reference name '$Reference' for the PBI fields." }
+	return $Reference
 }
 
 function Get-AdoFilteredPbis {
@@ -147,23 +182,18 @@ function Get-AdoFilteredPbis {
 
 	Write-ReportProgress -Status 'Resolving PBI fields and filters' -PercentComplete 20
 	$FieldResponse = Invoke-RestMethod -Uri "$BaseUrl/_apis/wit/fields?api-version=7.1" -Headers $Headers -Method Get -ErrorAction Stop
-	$MethodOneFields = @($FieldResponse.value | Where-Object { [string]$_.referenceName -match '(?i)(^|\.)MethodOne_ADF$' })
-	if ($MethodOneFields.Count -ne 1 -or [string]::IsNullOrWhiteSpace([string]$MethodOneFields[0].referenceName)) {
-		throw "Could not uniquely resolve the ADO field 'METHODONE_ADF'."
-	}
-	$MethodOneField = [string]$MethodOneFields[0].referenceName
-	$FutWaveFields = @($FieldResponse.value | Where-Object { [string]$_.referenceName -match '(?i)(^|\.)FUTWAVE_ADF$' })
-	if ($FutWaveFields.Count -ne 1 -or [string]::IsNullOrWhiteSpace([string]$FutWaveFields[0].referenceName)) {
-		throw "Could not uniquely resolve the ADO field 'FUTWAVE_ADF'."
-	}
-	$FutWaveField = [string]$FutWaveFields[0].referenceName
-	if ($MethodOneField -notmatch '^[A-Za-z0-9._]+$' -or $FutWaveField -notmatch '^[A-Za-z0-9._]+$') {
-		throw 'Unexpected ADO field reference name for the PBI filter fields.'
-	}
+	$FilterField = ''
+	if (![string]::IsNullOrWhiteSpace([string]$PbiSettings.FilterField)) { $FilterField = Resolve-AdoFieldReference -Fields @($FieldResponse.value) -Name ([string]$PbiSettings.FilterField) }
+	$WaveField = ''
+	if (![string]::IsNullOrWhiteSpace([string]$PbiSettings.WaveField)) { $WaveField = Resolve-AdoFieldReference -Fields @($FieldResponse.value) -Name ([string]$PbiSettings.WaveField) }
+	$MatchField = Resolve-AdoFieldReference -Fields @($FieldResponse.value) -Name ([string]$PbiSettings.MatchField)
+	$FilterValue = [string]$PbiSettings.FilterValue
+	$ExcludedStates = @($PbiSettings.ExcludedStates | ForEach-Object { [string]$_ })
 
 	$EscapedProject = $Project.Replace("'", "''")
-	$MethodOneValue = 'Build, Fix, Unit & Assembly Test Components'.Replace("'", "''")
-	$Wiql = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '$EscapedProject' AND [System.WorkItemType] = 'Product Backlog Item' AND [System.State] <> 'Removed' AND [$MethodOneField] = '$MethodOneValue'"
+	$Wiql = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '$EscapedProject' AND [System.WorkItemType] = '$(([string]$PbiSettings.WorkItemType).Replace("'", "''"))'"
+	foreach ($ExcludedState in $ExcludedStates) { $Wiql += " AND [System.State] <> '$($ExcludedState.Replace("'", "''"))'" }
+	if ($FilterField) { $Wiql += " AND [$FilterField] = '$($FilterValue.Replace("'", "''"))'" }
 	$WiqlBody = @{ query = $Wiql } | ConvertTo-Json -Compress
 	$WiqlResult = Invoke-RestMethod -Uri "$BaseUrl/_apis/wit/wiql?api-version=7.1" -Headers $Headers -Method Post -ContentType 'application/json' -Body $WiqlBody -ErrorAction Stop
 	$Ids = @($WiqlResult.workItems | ForEach-Object { [long]$_.id } | Sort-Object -Unique)
@@ -174,7 +204,7 @@ function Get-AdoFilteredPbis {
 		return $FilteredPbis.ToArray()
 	}
 
-	$FieldList = @('System.Id', 'System.WorkItemType', 'System.State', 'System.Title', 'System.AssignedTo', 'System.AreaPath', $MethodOneField, $FutWaveField)
+	$FieldList = @(@('System.Id', 'System.State', 'System.Title', 'System.AssignedTo', 'System.AreaPath') + @($PbiSettings.Fields) + @($FilterField, $WaveField, $MatchField) | Where-Object { $_ } | Select-Object -Unique)
 	$EncodedFields = [uri]::EscapeDataString(($FieldList -join ','))
 	$BatchCount = [int][Math]::Ceiling($Ids.Count / 200.0)
 	$BatchNumber = 0
@@ -188,22 +218,27 @@ function Get-AdoFilteredPbis {
 		$WorkItems = @(Invoke-RestMethod -Uri $ItemsUri -Headers $Headers -Method Get -ErrorAction Stop | Select-Object -ExpandProperty value)
 		foreach ($WorkItem in $WorkItems) {
 			$Fields = $WorkItem.fields
-			if ([string]$Fields.'System.State' -ieq 'Removed') { continue }
+			if ($ExcludedStates -contains [string]$Fields.'System.State') { continue }
 			$Title = [string]$Fields.'System.Title'
-			$MethodOneValueProperty = $Fields.PSObject.Properties[$MethodOneField]
-			if ($null -eq $MethodOneValueProperty -or [string]$MethodOneValueProperty.Value -cne 'Build, Fix, Unit & Assembly Test Components') { continue }
+			if ($FilterField) {
+				$FilterValueProperty = $Fields.PSObject.Properties[$FilterField]
+				if ($null -eq $FilterValueProperty -or [string]$FilterValueProperty.Value -cne $FilterValue) { continue }
+			}
 			$AssignedToValue = $Fields.'System.AssignedTo'
 			$AssignedTo = [string]$AssignedToValue
 			if ($null -ne $AssignedToValue -and $AssignedToValue.PSObject.Properties['displayName']) {
 				$AssignedTo = [string]$AssignedToValue.displayName
 			}
-			$FutWaveValue = $Fields.PSObject.Properties[$FutWaveField]
+			$WaveValue = $null
+			if ($WaveField) { $WaveValue = $Fields.PSObject.Properties[$WaveField] }
+			$MatchValue = $Fields.PSObject.Properties[$MatchField]
 			$Pbi = [PSCustomObject][ordered]@{
 				Id = [string]$WorkItem.id
 				Title = $Title
 				AssignedTo = $AssignedTo
-				FutWave = $(if ($FutWaveValue) { [string]$FutWaveValue.Value } else { '' })
+				FutWave = $(if ($WaveValue) { [string]$WaveValue.Value } else { '' })
 				AreaPath = [string]$Fields.'System.AreaPath'
+				MatchText = $(if ($MatchValue) { [string]$MatchValue.Value } else { '' })
 			}
 			$FilteredPbis.Add($Pbi)
 		}
@@ -272,9 +307,9 @@ if ($Models.Count -eq 0) { throw "No valid model descriptors found under '$Branc
 $FilteredPbis = @(Get-AdoFilteredPbis -BaseUrl $ProjectBaseUrl -Project $Project)
 $CarReportStage = 'preparing the Excel output path'
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
-	$OutputDirectory = Join-Path $PSScriptRoot 'Reports'
+	$OutputDirectory = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\output\reports'))
 	$null = New-Item -Path $OutputDirectory -ItemType Directory -Force
-	$OutputPath = Join-Path $OutputDirectory "D365FO_Object_FirstCheckin_$(Get-Date -Format 'yyyyMMdd_HHmmss').xlsx"
+	$OutputPath = Join-Path $OutputDirectory "D365FOObjectFirstCheckin_$(Get-Date -Format 'yyyyMMdd_HHmmss').xlsx"
 }
 if ([IO.Path]::GetExtension($OutputPath) -ine '.xlsx') { throw 'OutputPath must end in .xlsx.' }
 $OutputDirectory = Split-Path -Parent $OutputPath
@@ -359,21 +394,22 @@ foreach ($Model in $Models) {
 				$ObjectRow.'First Checked-In Date/Time' = $FirstCheckedIn
 				$ObjectRow.'Changeset Number' = [long]$ChangeSet.changesetId
 				$ObjectRow.'Check-In Comment' = $CheckInComment
-				if ($CheckInComment -match '(?i)(?<![A-Z0-9])DM(?:TASKS?|(?=[_\s-])|$)') {
-					$FdsId = 'DM'
+				$DataMigrationPattern = [string]$FdsSettings.DataMigration.Pattern
+				if (![string]::IsNullOrWhiteSpace($DataMigrationPattern) -and [regex]::IsMatch($CheckInComment, $DataMigrationPattern)) {
+					$FdsId = [string]$FdsSettings.DataMigration.Name
 				}
 				else {
 					$FdsId = Get-FdsId -Text $CheckInComment
 					if ([string]::IsNullOrWhiteSpace($FdsId)) {
 						$FdsId = Get-FdsId -Text ([string]$ObjectRow.'Project Check-in')
 					}
-					if ([string]::IsNullOrWhiteSpace($FdsId)) { $FdsId = 'UNSPECIFIED' }
+					if ([string]::IsNullOrWhiteSpace($FdsId)) { $FdsId = [string]$FdsSettings.Fallback }
 				}
 				$ObjectRow.FDSID = $FdsId
 				$FdsPbis = @()
 				if ($FdsId) {
 					$FdsPbis = @($FilteredPbis | Where-Object {
-						$_.Title.IndexOf($FdsId, [StringComparison]::OrdinalIgnoreCase) -ge 0
+						$_.MatchText.IndexOf($FdsId, [StringComparison]::OrdinalIgnoreCase) -ge 0
 					})
 				}
 				$ObjectRow.'PBI ID' = (@($FdsPbis | ForEach-Object { $_.Id } | Sort-Object -Unique) -join '; ')

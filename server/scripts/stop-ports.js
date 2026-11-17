@@ -2,7 +2,7 @@
 // Stops processes bound to the application's default service ports.
 // Fixes "address already in use" / EADDRINUSE errors when a previous
 // server/client/launcher process was not shut down cleanly.
-// Usage:  node scripts/stop-ports.js [port ...]
+// Usage:  node server/scripts/stop-ports.js [port ...]
 //   (no args = stop the default launcher/server/client/bridge ports)
 
 "use strict";

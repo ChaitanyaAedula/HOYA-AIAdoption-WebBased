@@ -8,16 +8,16 @@ import type { RunDescriptor } from "../lib/executor/llm-executor.js";
 
 export const reportsRouter = Router();
 
-// Drop the ADO PowerShell scripts here. They write their output to ./Reports.
-const SCRIPTS_DIR = join(APP_ROOT, "tools", "ado-reports");
-const REPORTS_DIR = join(SCRIPTS_DIR, "Reports");
+// Drop the ADO PowerShell scripts here. They write their output to <app root>/output/reports.
+const SCRIPTS_DIR = join(APP_ROOT, "server", "scripts", "reports");
+const REPORTS_DIR = join(APP_ROOT, "output", "reports");
 let statusRun: RunDescriptor | undefined;
 
 reportsRouter.get("/status", async (_req, res, next) => {
   try {
     let report: unknown = null;
     try {
-      report = JSON.parse(await fs.readFile(join(REPORTS_DIR, "Daily-Status.json"), "utf8"));
+      report = JSON.parse(await fs.readFile(join(REPORTS_DIR, "DailyStatus.json"), "utf8"));
       if (!report || typeof report !== "object" || !("schemaVersion" in report) || report.schemaVersion !== 1
         || !("sheets" in report) || !Array.isArray(report.sheets) || report.sheets.length !== 4) {
         throw new Error("Invalid Daily Status snapshot. Refresh to regenerate it.");
@@ -47,9 +47,9 @@ reportsRouter.post("/status/refresh", (_req, res, next) => {
       res.status(409).json({ error: "A status refresh is already running. Its progress is shown on the Status page." });
       return;
     }
-    const scriptPath = join(SCRIPTS_DIR, "Daily-Status.ps1");
+    const scriptPath = join(SCRIPTS_DIR, "daily-status.ps1");
     if (!isFile(scriptPath)) {
-      res.status(404).json({ error: "Daily-Status.ps1 is missing." });
+      res.status(404).json({ error: "daily-status.ps1 is missing." });
       return;
     }
     statusRun = startScriptRun({ scriptPath, cwd: SCRIPTS_DIR });
@@ -64,7 +64,7 @@ interface ReportDef {
   script: string;
 }
 
-// To add a report: add an entry here and put its script in tools/ado-reports.
+// To add a report: add an entry here and put its script in server/scripts/reports.
 const REPORTS: ReportDef[] = [
   {
     id: "test",
@@ -76,23 +76,23 @@ const REPORTS: ReportDef[] = [
     id: "deployment-notes",
     label: "Deployment Notes",
     description: "Review planned changes and check-in authors in Excel, with deployment notes in Word.",
-    script: "Auto-Deployment-Note.ps1",
+    script: "auto-deployment-note.ps1",
   },
   {
     id: "release-notes",
     label: "Release Notes",
     description: "Review pipeline runs and linked changes in Excel, with release notes in Word.",
-    script: "Auto-Release-Note.ps1",
+    script: "auto-release-note.ps1",
   },
   {
     id: "car-report-helper",
     label: "CAR Report Helper",
     description: "Find object authors, projects, PBI owners, area paths and FUT waves in Excel.",
-    script: "CAR-Report-Helper.ps1",
+    script: "car-report-helper.ps1",
   },
 ];
 
-// Reports write .xlsx; Auto-Release-Note.ps1 also writes <Pipeline>_RelNotes_<timestamp>.docx.
+// Reports write .xlsx; auto-release-note.ps1 also writes <Pipeline>_RelNotes_<timestamp>.docx.
 const REPORT_FILE_RE = /^[\w .()-]+\.(xlsx|docx)$/;
 
 reportsRouter.get("/", async (_req, res) => {

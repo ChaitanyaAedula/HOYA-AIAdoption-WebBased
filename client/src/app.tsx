@@ -1,14 +1,14 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { Layout } from "./components/Layout";
-import { ProjectContextProvider } from "./components/ProjectContext";
-import { Dashboard } from "./pages/Dashboard";
-import { ProjectHome } from "./pages/ProjectHome";
-import { FeatureWorkspace } from "./pages/FeatureWorkspace";
-import { LLMSetup } from "./pages/LLMSetup";
-import { Settings } from "./pages/Settings";
-import { Reports } from "./pages/Reports";
-import { Analyzers } from "./pages/Analyzers";
-import { Status } from "./pages/Status";
+import { Layout } from "./components/layout";
+import { ProjectContextProvider } from "./components/project-context";
+import { Dashboard } from "./pages/dashboard";
+import { ProjectHome } from "./pages/project-home";
+import { FeatureWorkspace } from "./pages/feature-workspace";
+import { LLMSetup } from "./pages/llm-setup";
+import { Settings } from "./pages/settings";
+import { Reports } from "./pages/reports";
+import { Analyzers } from "./pages/analyzers";
+import { Status } from "./pages/status";
 
 export function App() {
   return (

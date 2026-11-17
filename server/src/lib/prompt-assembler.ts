@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { APP_ROOT } from "./app-paths.js";
 
 function loadDocumentPrompt(filename: string): string {
-  const promptPath = join(APP_ROOT, "server", "Prompts", filename);
+  const promptPath = join(APP_ROOT, "server", "prompts", filename);
   const prompt = readFileSync(promptPath, "utf-8").replace(/^\uFEFF/, "").trim();
   if (!prompt) throw new Error(`Prompt file is empty: ${promptPath}`);
   return prompt;
@@ -25,37 +25,37 @@ export const DOC_TYPES: DocType[] = [
   {
     id: "WRICEF",
     label: "WRICEF Inventory Generator",
-    filename: "WRICEF.md",
-    get guidance() { return loadDocumentPrompt("WRICEF.md"); },
+    filename: "Wricef.md",
+    get guidance() { return loadDocumentPrompt("wricef.md"); },
   },
   {
     id: "fdd-review",
     label: "Functional Design Document Review",
-    filename: "fdd-review.md",
+    filename: "FddReview.md",
     get guidance() { return loadDocumentPrompt("fdd-review.md"); },
   },
   {
     id: "tdd",
     label: "Technical Design Document",
-    filename: "tdd.md",
+    filename: "Tdd.md",
     get guidance() { return loadDocumentPrompt("tdd.md"); },
   },
   {
     id: "tdd-review",
     label: "Technical Design Document Review",
-    filename: "tdd-review.md",
+    filename: "TddReview.md",
     get guidance() { return loadDocumentPrompt("tdd-review.md"); },
   },
   {
     id: "tut-case",
     label: "Technical Unit Test Case Document",
-    filename: "tut-case.md",
+    filename: "TutCase.md",
     get guidance() { return loadDocumentPrompt("tut-case.md"); },
   },
   {
     id: "fut-case",
     label: "Functional Unit Test Case Document",
-    filename: "fut-case.md",
+    filename: "FutCase.md",
     get guidance() { return loadDocumentPrompt("fut-case.md"); },
   },
 ];

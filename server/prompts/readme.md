@@ -5,15 +5,16 @@ are read on every generation; no rebuild is required after editing their content
 
 | Document Type | Prompt File |
 | --- | --- |
-| WRICEF Inventory Generator | WRICEF.md |
+| WRICEF Inventory Generator | wricef.md |
 | Functional Design Document Review | fdd-review.md |
 | Technical Design Document | tdd.md |
 | Technical Design Document Review | tdd-review.md |
 | Technical Unit Test Case Document | tut-case.md |
 | Functional Unit Test Case Document | fut-case.md |
 
-Use UTF-8 Markdown files with one `.md` extension, not `.md.md`. Preserve filename
-case, including `WRICEF.md`, for compatibility with case-sensitive deployments.
+Use UTF-8 Markdown files with one `.md` extension, not `.md.md`. All prompt file names are
+lowercase; keep them lowercase (including `wricef.md`) for compatibility with case-sensitive deployments.
+The documents the tool generates from them are saved with PascalCase names (for example `Wricef.md`, `TddReview.md`).
 
 ## Precedence
 

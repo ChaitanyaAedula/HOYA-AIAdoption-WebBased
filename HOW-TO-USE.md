@@ -1,191 +1,629 @@
-# HOYA-AI-Adoption — User Guide
+# HOYA-AI-Adoption — Installation, Setup and User Guide
 
-The complete guide to setting up HOYA-AI-Adoption and using it to generate documents (FDD, TDD,
-BRD, Test Plan, design reviews, or a WRICEF inventory) from your reference files and a
-plain-English brief.
+One guide for everything: installing the prerequisites from scratch, starting the services,
+configuring the AI provider, and using the tool from the **front end** (the browser app) and the
+**back end** (the server API and the PowerShell scripts).
 
-> **In one line:** create a **project** → create a **feature** → **upload reference files**
-> + type a **context note** → pick a **document type** → **Generate**. You get a Markdown
-> document you can view, edit, and save.
+> **What the tool does, in one line:** generate design documents (technical design, design reviews, unit
+> test cases, WRICEF inventory) from your reference files and a plain-English brief, **and** produce Azure
+> DevOps / SharePoint reports (Daily Status, Test Report, Release Notes, Deployment Notes,
+> CAR Report) and AI analyses (Business Requirement, Defects).
 
-- New here? Start with **[Part A — One-time setup](#part-a--one-time-setup)**.
-- Already set up? Jump to **[Part C — Generate a document](#part-c--generate-a-document)**.
+## Contents
+
+1. [How the pieces fit together](#1-how-the-pieces-fit-together)
+2. [Prerequisites (from scratch)](#2-prerequisites-from-scratch)
+3. [Get the code and install](#3-get-the-code-and-install)
+4. [Start the services](#4-start-the-services)
+5. [Configure the AI provider](#5-configure-the-ai-provider)
+6. [Configure the reports and analyzers (back end)](#6-configure-the-reports-and-analyzers-back-end)
+7. [Using the front end](#7-using-the-front-end)
+8. [Using the back end](#8-using-the-back-end)
+9. [Where your files live](#9-where-your-files-live)
+10. [Tips for great output](#10-tips-for-great-output)
+11. [Daily-use checklist](#11-daily-use-checklist)
+12. [Troubleshooting and FAQ](#12-troubleshooting-and-faq)
 
 ---
 
-## Part A — One-time setup
+## 1. How the pieces fit together
 
-### 1. Prerequisites
+```mermaid
+flowchart LR
+    U[You in the browser] --> C["Frontend<br/>React UI :5173"]
+    C -->|API calls| S["Backend<br/>Express API :8080"]
+    S -->|prompt + references| LLM{{"AI provider<br/>Copilot Bridge / Azure OpenAI / Claude / OpenAI"}}
+    S -->|runs pwsh.exe| P["server/scripts/<br/>PowerShell reports + analyzers"]
+    P -->|reads| ADO[(Azure DevOps)]
+    P -->|reads| SP[(SharePoint list)]
+    P -->|AI analyzers| B["Copilot Bridge :3131<br/>(VS Code extension)"]
+    S -->|writes| W["output/projects/<br/>generated documents"]
+    P -->|writes| O["output/<br/>Excel, Word, Markdown"]
+    L["Setup Page :3030<br/>launcher.js"] -.starts / stops.-> S
+    L -.starts / stops.-> C
+```
 
-| You need | For what |
-|---|---|
-| **Node.js ≥ 20** (`node -v`) | Runs the launcher, server, and build |
-| **VS Code + a GitHub Copilot subscription** | The **recommended** LLM path (Copilot Bridge) — no API key needed |
-| *or* an API key (Azure OpenAI / Anthropic / OpenAI) | If you'd rather use a direct API provider |
+| Piece | Port | What it is |
+|---|---|---|
+| **Setup Page** (`launcher.js`) | 3030 | Control panel: start/stop the server and client, install the Copilot Bridge. |
+| **Frontend** (`client/`) | 5173 | The React app you use. |
+| **Backend** (`server/`) | 8080 | Express API: prompt assembly, AI calls, file writes, live streaming, and it runs the PowerShell scripts in `server/scripts/`. |
+| **Copilot Bridge** (`tools/vscode-copilot-bridge/`) | 3131 | Optional VS Code extension that exposes your GitHub Copilot as a local API. Only runs while VS Code is open. |
 
-### 2. Install
+Repository layout:
 
-From the project root folder:
+```
+AILite/
+├── Start.bat, launcher.js    start here: opens the Setup Page
+├── package.json              root npm scripts (install:all, launcher, dev:server, dev:client, ...)
+├── client/                   React/Vite frontend, the app you use
+├── server/                   Express backend
+│   ├── src/                  API routes and libraries
+│   ├── prompts/              document-type prompts (lowercase file names)
+│   └── scripts/              PowerShell the backend runs for reports and analyzers
+│       ├── config/           ado-config.ps1 and one settings file per report (deployment, car-report, daily-status, test-report) (read first)
+│       ├── reports/          auto-deployment-note, auto-release-note, daily-status, car-report-helper, test-report
+│       ├── analyzers/        business-req-analyzer (+ prompt), defect-analyser
+│       └── stop-ports.js     frees the default ports when a service is stuck
+├── tools/                    helper tools
+│   └── vscode-copilot-bridge/   the Copilot Bridge extension (install it before using the AI analyzers)
+└── output/                   everything the tool generates (git-ignored)
+    ├── projects/             generated documents (the default workspace)
+    ├── reports/              Excel, Word and the daily-status snapshot
+    └── analyzers/            analyzer results
+```
 
-```bash
+Folders are listed as client, server, tools, output. Source files and folders under them are lowercase; the files the tool generates (reports, analyses and documents) use PascalCase names.
+
+---
+
+## 2. Prerequisites (from scratch)
+
+### What you need
+
+| # | Requirement | Needed for | Check with |
+|---|---|---|---|
+| 1 | **Windows 10/11** | The whole tool. Report and analyzer scripts open Windows (WPF) dialogs and use Word, so they are Windows-only. Document generation alone also works on macOS/Linux. | — |
+| 2 | **Node.js 20 or later** (includes npm) | Launcher, backend, frontend | `node --version` |
+| 3 | **PowerShell 7** (`pwsh`) | Reports and analyzers. The backend starts them with `pwsh.exe`; Windows PowerShell 5.1 is not enough. | `pwsh --version` |
+| 4 | **Git** (optional) | Cloning the repository. You can copy the folder instead. | `git --version` |
+| 5 | **VS Code + GitHub Copilot subscription** | The recommended AI provider (Copilot Bridge). Also needed by the two AI analyzers. | `code --version` |
+| 6 | **An API key** (Azure OpenAI, Anthropic or OpenAI) | Only if you do not use the Copilot Bridge for document generation | — |
+| 7 | PowerShell modules **Az.Accounts** and **ImportExcel** | Reports that sign in to Azure and write Excel | `Get-Module -ListAvailable Az.Accounts, ImportExcel` |
+| 8 | **Microsoft Word (desktop)** | Only the Word notes (Release Notes and Deployment Notes) | — |
+| 9 | **Azure DevOps and SharePoint access** | Reports. Access to one does not grant access to the other. | — |
+| 10 | Internet access | Downloading packages and reaching your AI provider, Azure DevOps and SharePoint | — |
+
+If you only want to generate documents, you need items 1–2 and an AI provider (5 or 6). Items 3, 7, 8 and 9
+are for the reports and analyzers.
+
+### Install them
+
+Open **Windows PowerShell** (or Terminal) and run whichever are missing. `winget` ships with current
+Windows 10/11; otherwise use the download pages instead.
+
+```powershell
+winget install OpenJS.NodeJS.LTS          # Node.js (https://nodejs.org)
+winget install Microsoft.PowerShell       # PowerShell 7 (https://aka.ms/powershell)
+winget install Git.Git                    # optional
+winget install Microsoft.VisualStudioCode # for the Copilot Bridge
+```
+
+Close and reopen the terminal afterwards so the new tools are on `PATH`, then confirm:
+
+```powershell
+node --version     # v20 or later
+npm --version
+pwsh --version     # 7.x
+```
+
+Install the PowerShell modules from **PowerShell 7** (`pwsh`), once per user:
+
+```powershell
+pwsh -NoProfile -Command "Install-Module Az.Accounts, ImportExcel -Scope CurrentUser"
+```
+
+Accept the prompt to trust the PowerShell Gallery if asked.
+
+For the Copilot Bridge: open VS Code, install the **GitHub Copilot** extension, and sign in with an
+account that has Copilot access.
+
+---
+
+## 3. Get the code and install
+
+```powershell
+git clone https://github.com/ChaitanyaAedula/AILite.git
+Set-Location .\AILite
 npm run install:all
 ```
 
-Installs the root, `server/`, and `client/` dependencies.
+If you received the folder as a copy or ZIP, skip the clone and `Set-Location` into it. Every command in
+this guide runs from this root folder.
 
-### 3. Start it (the Setup Page)
-
-Double-click **`Start.bat`**, or run `node launcher.js`, then open **http://localhost:3030**.
-This is the **Setup Page** — a small control panel. From it:
-
-1. **Start Server** → backend on `:8080` (wait for the green **Running** badge + PID chip).
-2. **Start Client** → UI on `:5173`.
-3. *(Recommended)* **Install Copilot Bridge** → runs the installer, then open VS Code and
-   **Reload Window**. The bridge runs on `:3131` while VS Code is open.
-4. Open the app at **http://localhost:5173**.
-
-> ⚠️ **Port clash:** HOYA-AI-Adoption uses **8080** and **5173**. If another app (e.g. the original
-> "AI First Delivery" app) is already running on those ports, stop it first — otherwise the
-> browser will show that app instead of HOYA-AI-Adoption. You'll know you're in HOYA-AI-Adoption when the sidebar
-> says **"HOYA-AI-Adoption"** and the nav is just **Dashboard** + **LLM Settings** (no agent picker).
-> If the page looks wrong after switching, **hard-refresh with `Ctrl + Shift + R`**.
+`npm run install:all` installs the root, `server/` and `client/` dependencies. Run it on first setup and
+after dependency changes, not on every start.
 
 ---
 
-## Part B — Configure your LLM (once)
+## 4. Start the services
 
-Open **LLM Settings** (left nav). Pick a provider, fill its fields, click **Test**, then **Save**
-(this writes credentials to `{workspace}\.env` for you — you never edit it by hand). Set the
-active provider at the top.
+Choose **one** method; do not start duplicate instances.
+
+### Option A — Setup Page (recommended)
+
+Double-click **`Start.bat`**, or run:
+
+```powershell
+node launcher.js        # same as: npm run launcher
+```
+
+Open **http://localhost:3030**, then:
+
+1. **Start Server** — backend on `:8080`. Wait for the green **Running** badge and the PID chip.
+2. **Start Client** — frontend on `:5173`.
+3. *(Recommended)* **Install Copilot Bridge** — runs the installer. Then open VS Code and use
+   **Ctrl+Shift+P → Developer: Reload Window**. Look for **AI Bridge** with an OK mark in the status bar.
+4. Click **Open App →**, or browse to **http://localhost:5173**.
+
+Once both services are up you may close the Setup Page; the app keeps working. Use its **Stop** buttons for
+services it started and **Logs** on a service card to see errors.
+
+### Option B — Manual
+
+Two terminals, both at the repository root:
+
+```powershell
+npm run dev:server     # terminal 1: backend :8080, restarts on file changes
+npm run dev:client     # terminal 2: frontend :5173
+```
+
+`npm start` runs the backend without watch mode; you do not need it in addition to `dev:server`.
+Stop either with **Ctrl+C**.
+
+### Install the Copilot Bridge manually (optional)
+
+```powershell
+& '.\tools\vscode-copilot-bridge\install-bridge.ps1'
+```
+
+Reload VS Code, keep it open, and verify:
+
+```powershell
+Invoke-RestMethod 'http://127.0.0.1:3131/health'
+```
+
+### Default addresses
+
+| Service | Address |
+|---|---|
+| Setup Page | http://localhost:3030 |
+| Frontend (the app) | http://localhost:5173 |
+| Backend | http://localhost:8080 |
+| Copilot Bridge | http://127.0.0.1:3131 |
+
+> **Port clash:** these ports must be free. If another app (for example the original "AI First Delivery") is
+> already on 8080 or 5173, stop it first, or the browser will show that app instead. You are in the right
+> app when the sidebar says **HOYA-AI-Adoption**. After switching, hard-refresh with **Ctrl+Shift+R**.
+
+### "Address already in use" (`EADDRINUSE`)
+
+A previous process still holds the port (usually a terminal closed instead of stopped).
+
+```powershell
+npm run stop:ports                    # frees 3030, 8080, 5173 and 3131
+node .\server\scripts\stop-ports.js 8080     # or just one port
+```
+
+---
+
+## 5. Configure the AI provider
+
+Open **LLM Settings** in the app. Pick a provider, fill its fields, click **Test**, then **Save**, and set
+the active provider at the top. Saving writes `{workspace}\.env` for you — you do not edit it by hand. No
+restart is needed. The top-bar pill shows **Server online** when the backend is reachable.
 
 | Provider | What you need | Notes |
 |---|---|---|
-| **Copilot Bridge** ⭐ | VS Code open + Copilot subscription + bridge installed (`:3131`) | **Recommended.** No API key. Pick a model (e.g. a Claude or GPT model exposed by Copilot). |
-| **GitHub Copilot** | GitHub Copilot access (token auto-detected from `gh auth`) | Direct API; often restricted — prefer the bridge. |
-| **Azure OpenAI** | Endpoint + deployment + API key | Best for enterprise/Accenture. |
-| **Claude (Anthropic)** | `ANTHROPIC_API_KEY` | Sonnet 4.6 / Opus 4.8 / Haiku 4.5. |
-| **OpenAI** | `OPENAI_API_KEY` | GPT-4o etc. |
+| **Copilot Bridge** ⭐ | VS Code open, Copilot subscription, bridge installed (`:3131`) | Recommended. No API key. Pick a model Copilot exposes. |
+| **GitHub Copilot** | GitHub Copilot access (token detected from `gh auth`) | Direct API; often restricted, so prefer the bridge. |
+| **Azure OpenAI** | Endpoint, deployment, API key | Good for enterprise use. |
+| **Claude (Anthropic)** | `ANTHROPIC_API_KEY` | Large context. |
+| **OpenAI** | `OPENAI_API_KEY` | GPT-4o and similar. |
 
-The health pill in the top bar shows **Server online** when the backend is reachable.
+The **Default LLM model** you set here is also used by the AI analyzers (see section 7.4).
+
+All keys are documented in [.env.example](./.env.example):
+
+| Key | Purpose |
+|---|---|
+| `LLM_PROVIDER` | Active provider: `copilot-bridge`, `github-copilot`, `azure-openai`, `claude` or `openai` |
+| `COPILOT_BRIDGE_URL`, `COPILOT_BRIDGE_MODEL_FAMILY` | Bridge address and default model |
+| `AZURE_OPENAI_ENDPOINT`, `_DEPLOYMENT`, `_API_VERSION`, `_MAX_TOKENS`, `_API_KEY` | Azure OpenAI |
+| `ANTHROPIC_MODEL`, `_MAX_TOKENS`, `_API_KEY` | Claude |
+| `OPENAI_MODEL`, `_MAX_TOKENS`, `_API_KEY` | OpenAI |
+| `PORT` | Backend port (default 8080) |
+| `PROJECTS_ROOT` | Workspace folder (default `output/projects/`) |
+
+Do not share credential files or commit them to source control.
 
 ---
 
-## Part C — Generate a document
+## 6. Configure the reports and analyzers (back end)
 
-### Step 1 — Create a project
-On the **Dashboard**, use **New project** (name + optional description). A project is just a
-folder that groups related work. It appears as a card; click **Open**.
+You can skip this section if you only generate documents. The reports and analyzers read two small config
+files in `server/scripts/config/`.
 
-### Step 2 — Create a feature
-Inside the project, use **New feature**. A feature is the unit you generate documents for
-(e.g. `credit-limit`, `invoice-posting`). Open it to reach the **Feature Workspace**.
+### 6.1 `ado-config.ps1` — Azure DevOps sign-in
 
-### Step 3 — Upload reference files
-In the workspace, use the **upload** control to add **one or more** files. Supported:
-`.txt`, `.md`, `.json`, `.csv`, `.yaml`, and Office files **`.docx` / `.xlsx` / `.pptx`**
-(text is extracted automatically). Uploaded files land in the feature's `input/` folder and
-appear in a checklist. **Tick the ones** you want the model to use as reference.
+Sets `$Organization` and `$Project`, signs in with `Connect-AzAccount` (a sign-in window opens on the first
+run if you have no Azure session), and builds the authorization headers. Edit the two values if your
+organization or project differs. It contains no secrets: the token comes from your Azure sign-in.
 
-### Step 4 — Write the context note
-In the **Context window** textarea, describe what you want in plain English — scope,
-audience, platform (e.g. "D365 F&O, X++"), must-cover points, anything the reference files
-don't say. This is the single biggest lever on output quality (see tips below).
+### 6.2 `deployment-settings.psd1` — defaults for the Deployment and Release notes
 
-### Step 5 — Pick the document type
-Choose from:
+A plain-text settings file used by **auto-deployment-note.ps1** and **auto-release-note.ps1**. Edit it
+whenever a value changes; no code change is needed. A command-line parameter always overrides the file. If
+the file or a required key is missing, the script stops with a message naming it.
 
-| Type | Produces | File |
+| Section | What it holds |
+|---|---|
+| `SharePoint` | `SiteUrl`, `ListName`, `TenantId` (tenant that owns the site), `Api` (`Graph` or `SharePointRest`) |
+| `Columns` | List columns shared by both notes: `Changeset`, `KnownIssues`, `Prerequisites` |
+| `Common` | `DevBranchName`, `MaxSourceSearch`, `ReportFormat` (`Excel` or `Csv`) |
+| `Environments` | Each environment's `Url` and its `Aliases` (alternate spellings found in SharePoint) |
+| `Deployment` | `TimeZoneId`, `NoteTitle`, `AdoIdFields`, `AdoIdPattern`, its own `Columns` (CreatedOn, MergeDate, DeploymentStatus, DeploymentPlannedIn, MainBranchChangeset, Workstream, FDDNumber, MergeStatus) and the `Wording` replacements |
+| `Release` | `TimeZoneId`, `NoteTitle`, `RunLookupCount` |
+
+Notes:
+- The two notes use different time zones on purpose (Deployment: India Standard Time; Release: Singapore
+  Standard Time).
+- `Wording` entries must match text inside `auto-release-note.ps1` exactly; auto-deployment-note.ps1 stops
+  with an error if one no longer matches.
+
+The Settings page's **Connected systems** panel shows the ADO organization and project (from
+`ado-config.ps1`) and the SharePoint site and list (from `deployment-settings.psd1`), read-only.
+
+### 6.3 `car-report-settings.psd1` — settings for the CAR Report Helper
+
+A separate settings file used only by **car-report-helper.ps1**. To reuse the report for another project,
+change only this file; each setting has its purpose written on its right. `-BranchPath` on the command line
+overrides the file; a missing file or key stops the script with a message naming it.
+
+| Section | What it holds |
+|---|---|
+| `BranchPath` | The TFVC branch whose models and objects are scanned |
+| `Pbi` | Which PBIs are linked to objects: `WorkItemType`, `ExcludedStates`, `FilterField` and `FilterValue` (use an empty `FilterField` for no filter), `WaveField` (the custom field holding the FUT wave; empty to leave that column blank), `MatchField` (the field whose text must contain the FDS ID, e.g. `System.Title` or `System.Tags`) and `Fields` (the fields fetched; the filter, wave and match fields are added automatically) |
+| `FdsId` | How an FDS ID is worked out from a check-in comment: `DataMigration` (`Name` and `Pattern`), `Aliases` (tokens such as `O2C`, `OTC`, `0TC`, `02C` that become `O2C` or `O2C_<nn>`), `Special` (a pattern that maps to a fixed result), `IgnoredPrefixes`, `GenericPattern` (a regex with `prefix` and `number` groups) and `Fallback` |
+
+The report's Excel columns are not settings, because they are the layout people read.
+
+### 6.4 `daily-status-settings.psd1` — settings for the Daily Status page
+
+A separate settings file used only by **daily-status.ps1**. Every setting has its purpose written on its right in the file.
+`-AsOfDate` on the command line overrides the "today" the file's time zone would give; a missing file or key
+stops the script with a message naming it.
+
+| Setting | What it holds |
+|---|---|
+| `TimeZoneId` | The time zone that decides what "today" is |
+| `NonWorkingDays` | Days that do not count when counting weekdays (default Saturday and Sunday) |
+| `FdsKeyMarker` | The text in a PBI title (default `FDS_`) after which the FDS key follows |
+| `Queries` | The Id and Name of the three saved queries: `tds`, `build` and `design` |
+| `Tasks` | For each of the eight tasks (`handover`, `design`, `document`, `review`, `build`, `code`, `codeReview`, `functional`): the query it is in (`Source`) and the title `Prefix` that finds it |
+| `Fields` | The names of the project's 14 custom Azure DevOps fields the report reads |
+
+The sheet layout, column labels, formulas and the status labels (`Delayed`, `On Track`, `Needs data`) are not
+settings, because the Daily Status page reads them by exact name.
+
+### 6.5 `test-report-settings.psd1` — settings for the Test Report
+
+A separate settings file used only by **test-report.ps1**. Every setting has its purpose written on its right in the file. A
+missing file or key, an empty required value, or invalid or duplicate sheet names stop the script with a message
+naming the problem.
+
+| Setting | What it holds |
+|---|---|
+| `TimeZoneId` | The time zone for target and execution dates and for "today" |
+| `TargetDateFieldName` | The display name of the test case's planned-date field (must match exactly one field) |
+| `CycleSuitePrefix`, `CycleSuiteNamePattern` | The prefix removed from a cycle suite's name to make its label, and an optional filter on which suites are cycles |
+| `DefaultCycleLabel` | The cycle selected by default in the E2E Progress View |
+| `UnassignedLabel`, `UnnamedSuiteLabel` | Fallback text for a missing area path, E2E process or suite name |
+| `Statuses` | Which Azure DevOps outcomes count as Passed, Failed, Blocked, Not Applicable, and as executed (`OtherExecuted`) |
+| `Sheets`, `Titles` | The worksheet names and the headings of the progress sheets |
+| `OutputFilePrefix` | The start of the output file name |
+
+The test plan itself is chosen in a window on every run, and the metric column names, report structure and
+Excel formulas are not settings.
+
+### 6.6 Other places a value lives
+
+- Nothing else needs editing for the Release, Deployment, CAR, Daily Status and Test reports; each has its own
+  settings file above. The two analyzers still keep their defaults inside the scripts.
+
+---
+
+## 7. Using the front end
+
+Open **http://localhost:5173**. The left menu has: **Dashboard**, **Daily Status**, **Analyzers**,
+**Reports**, **LLM Settings** and **Settings**.
+
+### 7.1 Generate a document (Dashboard → project → feature)
+
+1. **Create a project.** On the **Dashboard**, use **New project** (name, optional description). A project is a
+   folder that groups related work. Click **Open** on its card.
+2. **Create a feature.** Inside the project, use **New feature**, for example `credit-limit`. A feature is the
+   unit you generate documents for. Open it to reach the **Feature Workspace**.
+3. **Upload reference files.** Add one or more files: `.txt`, `.md`, `.json`, `.csv`, `.yaml`, and Office files
+   `.docx`, `.xlsx`, `.pptx` (text is extracted automatically). They land in the feature's `input/` folder and
+   appear in a checklist. **Tick the ones** the model should use.
+4. **Write the context note.** In the **Context window**, describe what you want: scope, audience, platform
+   (for example "D365 F&O, X++"), points that must be covered, and anything the files do not say. This is the
+   biggest lever on output quality.
+5. **Pick the document type:**
+
+   | Type | Produces | File |
+   |---|---|---|
+   | WRICEF Inventory Generator | Inventory of Workflows, Reports, Interfaces, Conversions, Enhancements and Forms | `Wricef.md` |
+   | Functional Design Document Review | Evidence-based findings and recommendations | `FddReview.md` |
+   | Technical Design Document | The technical design | `Tdd.md` |
+   | Technical Design Document Review | Evidence-based findings and recommendations | `TddReview.md` |
+   | Technical Unit Test Case Document | Unit-level technical test cases with steps, expected results and assertions | `TutCase.md` |
+   | Functional Unit Test Case Document | Unit-level functional test cases with steps, expected results and assertions | `FutCase.md` |
+
+   Choose the **runner and model** (defaults to your saved provider).
+6. **Generate.** The terminal panel streams the document as it is written. When it finishes you see a token
+   counter (input, output, total) and the new file under **Artifacts** and in the generations table (runner,
+   tokens, time).
+7. **Review, edit, save.** **Open** an artifact to see rendered Markdown (including Mermaid diagrams). Toggle
+   **Edit**, change the text, and **Save**; it writes straight back to disk. Re-generate any time; each run is
+   logged.
+
+### 7.2 Daily Status
+
+**Daily Status** shows four worksheets built from Azure DevOps queries: **TDS Tracker**, **Build Tracker**,
+**Status** and **Mini Status**.
+
+1. Select **Refresh** when you need current data. A sign-in window may open the first time.
+2. Rows are hidden until you filter: pick a field and values, choose **All values**, or type a search.
+   Filters are independent per tab, kept when you switch tabs and after a refresh. Values within one field
+   combine with OR; different fields and the search combine with AND. **Clear selection** clears only the
+   current field.
+3. **Hide filters** folds the controls away; **Expand worksheet** uses the whole content area (exit with
+   **Exit expanded view** or Esc). The sidebar starts collapsed on this page; use the arrow at the top left.
+4. A failed or stopped refresh keeps the previous data. No Excel or ImportExcel is needed for this page.
+
+### 7.3 Reports
+
+**Reports** pulls data from Azure DevOps and SharePoint into Excel and Word. Each card has a **Generate**
+button; progress streams into the terminal panel, and finished files appear under **Generated reports** with
+a **Download** link.
+
+| **Report** | What it makes | Output file (in `output/reports/`; names are PascalCase) |
 |---|---|---|
-| **WRICEF Inventory Generator** | Inventory of Workflows, Reports, Interfaces, Conversions, Enhancements, and Forms | `WRICEF.md` |
-| **FDD** | Functional Design Document | `fdd.md` |
-| **Functional Design Document Review** | Evidence-based functional design findings and recommendations | `fdd-review.md` |
-| **TDD** | Technical Design Document | `tdd.md` |
-| **Technical Design Document Review** | Evidence-based technical design findings and recommendations | `tdd-review.md` |
-| **FUT/TUT Test Case Document** | Unit-level test cases with steps, expected results, and assertions | `ut-case.md` |
-| **BRD** | Business Requirements Document | `brd.md` |
-| **Test Plan** | Test approach + cases | `test-plan.md` |
+| **Test Report** | Overall, area-wise and end-to-end test progress. Opens a window to pick a test plan (required). | `TestReport_<timestamp>.xlsx` |
+| **Release Notes** | Pipeline runs and linked changes (Excel) plus release notes (Word). Opens a window: pick a pipeline, then one or more of its recent successful runs. Adds Known issues and Prerequisites from SharePoint. | `<Pipeline>_<timestamp>.xlsx`, `<Pipeline>_RelNotes_<timestamp>.docx` |
+| **Deployment Notes** | Planned changes and check-in authors (Excel) plus deployment notes (Word), driven by the SharePoint changeset list. | `DeploymentNotes_<timestamp>.xlsx`, `DeploymentNotes_<timestamp>.docx` |
+| **CAR Report Helper** | Object authors, projects, PBI owners, area paths and FUT waves. | `D365FOObjectFirstCheckin_<timestamp>.xlsx` |
 
-Pick your **runner + model** (defaults to your saved provider).
+How **Deployment Notes** chooses what to include: a SharePoint list item is included only when it has a
+**MergeDate**, a **Deployment Planned In** value, valid **ChangesetNumber** and **MainBranchchangeset**
+values, and **DeploymentStatus** is not ticked. Items that fail a check are skipped with a warning. If nothing
+qualifies, the run finishes without a report.
 
-### Step 6 — Generate
-Click **Generate**. The **terminal panel** streams the document live as it's written. When the
-run finishes you'll see:
-- A **token counter** — input / output / total tokens for the run.
-- The new file under **Artifacts** (and in the **generations table** with runner, tokens, time).
+Things to know:
+- Windows open **on the machine running the backend** (sign-in, pipeline picker, test-plan picker). Use the
+  tool on the same machine, or watch for a window behind your browser.
+- The Word notes need Microsoft Word installed.
+- Release Notes ends with the Word note; a SharePoint lookup failure only logs a warning.
 
-### Step 7 — Review, edit, save
-Click **Open** on an artifact to see the **rendered Markdown** (with Mermaid diagrams). Toggle
-**Edit** to change the text in place, then **Save** — it writes straight back to disk. Re-generate
-any time; each run is logged.
+### 7.4 Analyzers
 
----
+**Analyzers** runs two AI-assisted analyses. Both send data to the Copilot Bridge, so keep VS Code open with
+the bridge running. The model is the **Default LLM model** from LLM Settings, or `gpt-4o` if none is set.
 
-## Tips for great output
+| Analyzer | What it does | Output (in `output/analyzers/`) |
+|---|---|---|
+| **Business Requirement Analyzer** | Opens a searchable list of Business Requirement work items (ID, title, area path, `GAP_ADF`). The chosen item and its parent are analyzed for fit/gap, best workaround, whether customization is needed (by WRICEF type), complexity, and effect on standard D365 behavior. A confirmation dialog appears before anything is sent. Does not change Azure DevOps. | `BusinessReqAnalysis_<id>_<Title>_<timestamp>.md` |
+| **Defect Analyzer** | Scans FUT/SIT defects and builds a workbook with dashboards, charts and pivot tables; the AI assigns short generic Patterns per phase. | `DefectBugAnalysis_<Category>_<timestamp>.xlsx` |
 
-- **Be specific in the context note.** State the platform, the audience, and the sections you
-  expect. "Write an FDD for D365 F&O credit-limit enforcement; cover entities, X++ extension
-  points, security roles, and a Mermaid process flow" beats "write an FDD".
-- **Upload the right references, not everything.** Tick only the files relevant to this document
-  — a focused prompt is a better (and cheaper) prompt.
-- **Mind the context size.** Very large reference files are capped (~40k chars each) to stay
-  within the model's limit; split huge inputs or summarize them first.
-- **Use a bigger-context model for big jobs.** The Copilot Bridge is reliable but has a smaller
-  transport limit; for very large documents choose Azure OpenAI (128k) or Claude (200k).
-- **Trust the `<!-- TODO: clarify -->` markers.** The model is instructed to flag genuine unknowns
-  instead of inventing facts — search the document for these and fill them in or feed answers back
-  via the context note on a re-run.
-- **Iterate.** Generate → read → add specifics to the context note → Generate again. It's fast.
+Click **Generate** on a card, follow the terminal panel, then download the file from **Generated analyses**. The
+**Generations** table records each run's model and token use. The Markdown output keeps its tables; paste them into Excel or use
+Excel's *Data > Get Data > From File > From Markdown*.
+
+### 7.5 LLM Settings and Settings
+
+- **LLM Settings** — choose and test the AI provider (section 5).
+- **Settings** — the **Projects folder** (the workspace for generated documents; leave blank for the server
+  default, or use **Use default**), stored per browser and sent with each request; and the read-only
+  **Connected systems** panel.
 
 ---
 
-## Where your files live
+## 8. Using the back end
+
+### 8.1 Run the scripts directly
+
+You do not need the browser to run a report. From the repository root, in **PowerShell 7**:
+
+```powershell
+pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\server\scripts\reports\auto-deployment-note.ps1
+```
+
+Replace the script path for the others. Output goes to the same `output/` folders and the console shows
+`[Progress: n%]` lines.
+
+| Script | Useful parameters |
+|---|---|
+| `reports\auto-deployment-note.ps1` | `-ReportFormat Excel\|Csv`, `-SkipWordNote`, `-ReportDate`, `-PlannedDeploymentDate`, `-DeploymentVersion`, `-PreparedBy`, `-Environment`, `-TimeZoneId`, `-SharePointApi Graph\|SharePointRest`, `-EnvironmentUrls @{}`, `-KnownIssues`, `-DataMigration` |
+| `reports\auto-release-note.ps1` | `-ReportFormat`, `-PipelineNames`, `-RunLookupCount`, `-SkipSharePointLookup`, `-PreparedBy`, `-EnvironmentUrls @{}`, `-KnownIssues`, `-DataMigration` |
+| `reports\daily-status.ps1` | `-AsOfDate`, `-OutputPath`, `-SourceDataPath` (offline verification) |
+| `reports\car-report-helper.ps1` | `-BranchPath`, `-OutputPath` |
+| `reports\test-report.ps1` | prompts for the test plan |
+| `analyzers\business-req-analyzer.ps1` | `-BridgeUrl` (must be local), `-Model` |
+| `analyzers\defect-analyser.ps1` | `-WorkItemType`, `-RootCauseCategoryFilter`, `-SkipChangesetLookup`, `-IncludeHotspotObjects`, `-SkipClassification`, `-BridgeUrl`, `-Model`, `-MaxBugsPerBatch` |
+
+Any parameter in the table above that has a value in `deployment-settings.psd1` (or `-BranchPath` in
+`car-report-settings.psd1`, `daily-status-settings.psd1` or `test-report-settings.psd1` for those reports) takes the file's value unless
+you pass it. The scripts read `config\ado-config.ps1` and the settings files by relative path,
+so run them from anywhere as long as the folder layout is intact.
+
+### 8.2 The backend API
+
+The frontend calls these endpoints on `http://localhost:8080`. You can call them yourself, for example to
+trigger a report from a scheduled task.
+
+| Area | Endpoints |
+|---|---|
+| Health | `GET /api/health` |
+| Configuration | `GET/POST /api/config`, `POST /api/config/test`, `GET /api/config/connections` |
+| Providers and doc types | `GET /api/runners`, `GET /api/doc-types` |
+| Projects and features | `GET/POST /api/projects`, `GET /api/projects/:name`, `GET/POST /api/projects/:name/features`, `POST …/features/:feature/upload`, `GET …/features/:feature/files`, `GET …/features/:feature/generations` |
+| Generating documents | `POST /api/commands/run`, `POST /api/commands/:runId/stop`, `GET /api/stream/:runId` (live output) |
+| Documents | `GET /api/docs/tree`, `GET /api/docs/content`, `POST /api/docs/save` |
+| Reports | `GET /api/reports`, `POST /api/reports/run`, `GET /api/reports/files/:name`, `GET /api/reports/status`, `POST /api/reports/status/refresh` |
+| Analyzers | `GET /api/analyzers`, `POST /api/analyzers/run`, `GET /api/analyzers/files/:name`, `GET /api/analyzers/generations` |
+
+Example — start the Deployment Notes report and read its live output:
+
+```powershell
+$run = Invoke-RestMethod -Method Post http://localhost:8080/api/reports/run `
+  -ContentType 'application/json' -Body '{"reportId":"deployment-notes"}'
+$run.runId                                  # then open http://localhost:8080/api/stream/<runId> (server-sent events)
+Invoke-RestMethod http://localhost:8080/api/reports   # lists reports and generated files
+```
+
+Report IDs: `test`, `deployment-notes`, `release-notes`, `car-report-helper`. Analyzer IDs:
+`business-req-analyzer`, `defect-analyzer` (body `{"analyzerId":"…"}`, optional `"model"`). Send the header
+`X-Projects-Root` to point a request at a different workspace.
+
+### 8.3 Add a report or analyzer
+
+1. Put the `.ps1` in `server/scripts/reports/` or `server/scripts/analyzers/`.
+2. Add an entry to `REPORTS` in `server/src/routes/reports.ts` or `ANALYZERS` in
+   `server/src/routes/analyzers.ts` (id, label, description, script name).
+3. The new card appears in the app. Scripts write their results to `output/reports` or `output/analyzers`.
+
+### 8.4 Developer commands
+
+Run from the repository root when validating code changes, not for normal startup.
+
+| Command | Purpose |
+|---|---|
+| `npm run build` | Type-checks and builds the frontend |
+| `npm --prefix server run typecheck` | Checks backend TypeScript |
+| `npm --prefix client run typecheck` | Checks frontend TypeScript |
+
+If the backend runs from compiled output, restart it after code changes. `npm run dev:server` restarts
+automatically.
+
+---
+
+## 9. Where your files live
 
 ```
-{workspace}\
-  .env                                  ← your LLM credentials (managed by LLM Settings)
+{workspace}\                  default: output\projects\  (change it in Settings → Projects folder)
+  .env                        your AI credentials (managed by LLM Settings)
   {project}\
     project.json
     {feature}\
       feature.json
-      input\            <your uploaded reference files>
-      fdd.md            <generated documents>
-      .generations.json <run + token history>
+      input\                  your uploaded reference files
+      Tdd.md                  generated documents (PascalCase names, e.g. Wricef.md, FutCase.md)
+      .generations.json       run and token history
+
+output\                       git-ignored; holds the workspace above plus:
+  reports\                    Excel, Word and the DailyStatus.json snapshot
+  analyzers\                  Markdown and Excel analyses, and the analyzer run log
 ```
 
-The **workspace** is the projects root. By default it's `projects\`; you can point the app
-at a different folder from the **Dashboard** (it's stored per-browser and sent to the server on
-every call).
+---
+
+## 10. Tips for great output
+
+- **Be specific in the context note.** State platform, audience and expected sections. "Write an FDD for D365
+  F&O credit-limit enforcement; cover entities, X++ extension points, security roles, and a Mermaid process
+  flow" beats "write an FDD".
+- **Upload the right references, not everything.** Tick only what is relevant; a focused prompt is better and
+  cheaper.
+- **Mind the context size.** Very large files are capped (about 40k characters each). Split or summarize huge
+  inputs.
+- **Use a bigger-context model for big jobs.** The bridge has a smaller transport limit; for very large
+  documents choose Azure OpenAI (128k) or Claude (200k).
+- **Trust the `<!-- TODO: clarify -->` markers.** The model flags genuine unknowns instead of inventing facts.
+  Search for them, fill them in, and feed answers back through the context note on a re-run.
+- **Iterate.** Generate, read, add specifics to the context note, generate again.
 
 ---
 
-## Troubleshooting & FAQ
+## 11. Daily-use checklist
 
-**I see the old "AI First Delivery" app with agents, not HOYA-AI-Adoption.**
-Another app is holding ports 8080/5173. Stop it, make sure HOYA-AI-Adoption's server + client are started,
-then **hard-refresh (`Ctrl+Shift+R`)**. HOYA-AI-Adoption has no agents — just Dashboard + LLM Settings.
+1. Start the services (Setup Page or manual). Keep VS Code open if you use the bridge or an AI analyzer.
+2. Open **http://localhost:5173** and confirm **Server online**.
+3. Documents: Dashboard → project → feature → upload, pick a type → **Generate**.
+4. Reports and analyzers: **Reports** / **Analyzers** → **Generate** → download from the list.
+5. Daily Status: **Daily Status** → **Refresh** → filter.
+6. Stop services with the Setup Page's **Stop** buttons, or **Ctrl+C** in manual terminals.
 
-**A service won't start / "port in use".**
-Open the service's **Logs** on the Setup Page. For a stuck port: `taskkill /PID <pid> /T /F`
-(find it with `netstat -ano | findstr :8080`).
+---
+
+## 12. Troubleshooting and FAQ
+
+**I see the old "AI First Delivery" app, not HOYA-AI-Adoption.**
+Another app holds 8080 or 5173. Stop it (`npm run stop:ports`), start this app's services, and hard-refresh
+(**Ctrl+Shift+R**).
+
+**A service will not start, or "port in use".**
+Open **Logs** on its card in the Setup Page. Run `npm run stop:ports` (or `node .\server\scripts\stop-ports.js 8080`),
+or find the process with `netstat -ano | findstr :8080` and end it with `taskkill /PID <pid> /T /F`.
 
 **Generation fails immediately.**
-Check **LLM Settings** — the active provider needs valid credentials (or, for Copilot Bridge,
-VS Code open with the bridge installed on `:3131`). The top-bar health pill must be green.
+Check **LLM Settings**: the active provider needs valid credentials, or for the Copilot Bridge, VS Code open
+with the bridge installed on `:3131`. The top-bar pill must be green.
 
-**"Token limit" or the Copilot Bridge drops.**
-The prompt is too large for that provider. Trim reference files, or switch to Azure OpenAI /
-Claude (larger context) in LLM Settings.
+**The Copilot Bridge badge stays grey.**
+VS Code must be open, and you must have run **Reload Window** after installing. The bridge only runs while
+VS Code is open. Verify with `Invoke-RestMethod http://127.0.0.1:3131/health`.
 
-**No `<file>` blocks found / nothing written.**
-The model didn't follow the output format. Re-run (optionally with a clearer context note). The
-raw response is shown in the stream for inspection.
+**"Token limit" errors or the bridge drops.**
+The prompt is too large for that provider. Trim reference files, or switch to Azure OpenAI or Claude.
 
-**Where's the generated document?**
-Under **Artifacts** in the feature, and on disk at `{workspace}\{project}\{feature}\<doc>.md`.
+**"No `<file>` blocks found" or nothing was written.**
+The model did not follow the output format. Re-run, optionally with a clearer context note. The raw response is
+shown in the stream.
 
-**Can I use it without VS Code/Copilot?**
-Yes — configure Azure OpenAI, Claude, or OpenAI in LLM Settings with an API key instead.
+**A report fails to start: "Failed to start PowerShell 7 (pwsh.exe)".**
+Install PowerShell 7 (`winget install Microsoft.PowerShell`), reopen your terminal, and restart the backend so
+it sees `pwsh` on `PATH`.
+
+**"Install ImportExcel…" or `Az.Accounts` not found.**
+Run `pwsh -NoProfile -Command "Install-Module Az.Accounts, ImportExcel -Scope CurrentUser"`, or run the
+report with `-ReportFormat Csv` where supported.
+
+**The sign-in or selection window never appears.**
+Windows open on the machine running the backend, and may sit behind other windows. Use the tool on that
+machine. The scripts run in an STA session, which the backend already does.
+
+**"Settings file not found" or "Setting '…' is missing".**
+`server/scripts/config/deployment-settings.psd1` (or `car-report-settings.psd1` / `daily-status-settings.psd1` / `test-report-settings.psd1` for those reports) must exist with all required keys, or you must pass the matching
+parameter. Restore the file from the repository.
+
+**Deployment Notes says there are no matching changesets.**
+No SharePoint item passed the checks in section 7.3 (MergeDate, Deployment Planned In, changeset numbers, and
+DeploymentStatus not ticked). Warnings above the message name the skipped items and why.
+
+**Word notes are not created.**
+Microsoft Word desktop must be installed. Excel output does not need it.
+
+**Where is the generated document or report?**
+Documents: **Artifacts** in the feature, and `{workspace}\{project}\{feature}\<doc>.md`. Reports and analyses:
+the list on the Reports or Analyzers page, and `output\reports` or `output\analyzers`.
+
+**Can I use it without VS Code or Copilot?**
+Yes for document generation: configure Azure OpenAI, Claude or OpenAI in LLM Settings with an API key. The two
+AI analyzers call the Copilot Bridge, so they need VS Code and Copilot.
 
 ---
 
-*See also: [README.md](README.md) (overview) and [SETUP.md](SETUP.md) (install details).*
+*See also: [README.md](README.md) for a short overview, and [server/scripts/readme.md](server/scripts/readme.md) for the
+detailed behavior of each report and analyzer script.*
