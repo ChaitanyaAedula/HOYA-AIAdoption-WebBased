@@ -6,7 +6,46 @@
 # 1. LOAD CONFIGURATION
 # ============================================================
 
-. "$PSScriptRoot\ado-config.ps1"
+$SettingsPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\config\test-report-settings.psd1'))
+if (!(Test-Path -LiteralPath $SettingsPath -PathType Leaf)) { throw "Settings file not found: $SettingsPath" }
+$TestReportSettings = Import-PowerShellDataFile -LiteralPath $SettingsPath
+foreach ($Check in @(
+    @($TestReportSettings, 'root', @('TimeZoneId', 'TargetDateFieldName', 'CycleSuitePrefix', 'CycleSuiteNamePattern', 'DefaultCycleLabel', 'UnassignedLabel', 'UnnamedSuiteLabel', 'Statuses', 'Sheets', 'Titles', 'OutputFilePrefix')),
+    @($TestReportSettings.Statuses, 'Statuses', @('Passed', 'Failed', 'Blocked', 'NotApplicable', 'OtherExecuted')),
+    @($TestReportSettings.Sheets, 'Sheets', @('OverallProgress', 'AreaProgress', 'E2EProgress', 'ProgressSource')),
+    @($TestReportSettings.Titles, 'Titles', @('Overall', 'Area'))
+)) {
+    $CheckTable, $CheckName, $CheckKeys = $Check
+    foreach ($CheckKey in $CheckKeys) {
+        if ($CheckTable -isnot [hashtable] -or !$CheckTable.ContainsKey($CheckKey)) { throw "Setting '$CheckName.$CheckKey' is missing from $SettingsPath." }
+    }
+}
+foreach ($RequiredText in @(
+    @('TimeZoneId', $TestReportSettings.TimeZoneId), @('TargetDateFieldName', $TestReportSettings.TargetDateFieldName),
+    @('DefaultCycleLabel', $TestReportSettings.DefaultCycleLabel), @('UnassignedLabel', $TestReportSettings.UnassignedLabel),
+    @('UnnamedSuiteLabel', $TestReportSettings.UnnamedSuiteLabel), @('OutputFilePrefix', $TestReportSettings.OutputFilePrefix),
+    @('Sheets.OverallProgress', $TestReportSettings.Sheets.OverallProgress), @('Sheets.AreaProgress', $TestReportSettings.Sheets.AreaProgress),
+    @('Sheets.E2EProgress', $TestReportSettings.Sheets.E2EProgress), @('Sheets.ProgressSource', $TestReportSettings.Sheets.ProgressSource),
+    @('Titles.Overall', $TestReportSettings.Titles.Overall), @('Titles.Area', $TestReportSettings.Titles.Area)
+)) {
+    if ([string]::IsNullOrWhiteSpace([string]$RequiredText[1])) { throw "Setting '$($RequiredText[0])' must not be empty in $SettingsPath." }
+}
+$SheetNameList = @($TestReportSettings.Sheets.OverallProgress, $TestReportSettings.Sheets.AreaProgress, $TestReportSettings.Sheets.E2EProgress, $TestReportSettings.Sheets.ProgressSource)
+if (@($SheetNameList | Select-Object -Unique).Count -ne 4) { throw "The four names in 'Sheets' must be different (see $SettingsPath)." }
+foreach ($SheetNameCheck in $SheetNameList) {
+    if ([string]$SheetNameCheck -match '[\\/?*:\[\]]' -or ([string]$SheetNameCheck).Length -gt 31) { throw "Sheet name '$SheetNameCheck' is not valid for Excel (max 31 characters, none of \ / ? * : [ ])." }
+}
+function ConvertTo-StatusList {
+    param($Values)
+    return @($Values | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() } | Where-Object { $_ })
+}
+$PassedStatuses = @(ConvertTo-StatusList $TestReportSettings.Statuses.Passed)
+$FailedStatuses = @(ConvertTo-StatusList $TestReportSettings.Statuses.Failed)
+$BlockedStatuses = @(ConvertTo-StatusList $TestReportSettings.Statuses.Blocked)
+$NotApplicableStatuses = @(ConvertTo-StatusList $TestReportSettings.Statuses.NotApplicable)
+$ExecutedStatuses = @($PassedStatuses + $FailedStatuses + $BlockedStatuses + $NotApplicableStatuses + @(ConvertTo-StatusList $TestReportSettings.Statuses.OtherExecuted))
+
+. "$PSScriptRoot\..\config\ado-config.ps1"
 
 
 # ============================================================
@@ -15,22 +54,22 @@
 
 $ApiVersion = "7.1"
 
-$Cycle1OverallProgressSheet = "Overall Progress View"
-$Cycle1AreaProgressSheet    = "Area-wise Progress View"
-$Cycle1E2EProgressSheet     = "E2E Progress View"
+$Cycle1OverallProgressSheet = [string]$TestReportSettings.Sheets.OverallProgress
+$Cycle1AreaProgressSheet    = [string]$TestReportSettings.Sheets.AreaProgress
+$Cycle1E2EProgressSheet     = [string]$TestReportSettings.Sheets.E2EProgress
 
 
 # ============================================================
-# 3. SINGAPORE TIME ZONE
+# 3. REPORT TIME ZONE
 # ============================================================
 
-$SingaporeTimeZone = [System.TimeZoneInfo]::FindSystemTimeZoneById(
-    "Singapore Standard Time"
+$ReportTimeZone = [System.TimeZoneInfo]::FindSystemTimeZoneById(
+    [string]$TestReportSettings.TimeZoneId
 )
 
-$SingaporeToday = [System.TimeZoneInfo]::ConvertTime(
+$ReportToday = [System.TimeZoneInfo]::ConvertTime(
     [DateTimeOffset]::Now,
-    $SingaporeTimeZone
+    $ReportTimeZone
 ).Date
 
 
@@ -40,7 +79,7 @@ $SingaporeToday = [System.TimeZoneInfo]::ConvertTime(
 
 $ReportTimestamp = Get-Date -Format "yyyyMMdd_HHmmss"
 
-$ReportsFolder = Join-Path $PSScriptRoot "Reports"
+$ReportsFolder = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\output\reports'))
 
 if (!(Test-Path $ReportsFolder)) {
     New-Item `
@@ -51,7 +90,7 @@ if (!(Test-Path $ReportsFolder)) {
 
 $OutputFile = Join-Path `
     $ReportsFolder `
-    "Test-Report_$ReportTimestamp.xlsx"
+    "$($TestReportSettings.OutputFilePrefix)_$ReportTimestamp.xlsx"
 
 $TempFile = "$OutputFile.tmp.xlsx"
 
@@ -328,10 +367,10 @@ function Test-ValidAdoDate {
 
 
 # ============================================================
-# 13. CONVERT TO SINGAPORE DATE
+# 13. CONVERT TO REPORT TIME ZONE DATE
 # ============================================================
 
-function ConvertTo-SingaporeDate {
+function ConvertTo-ReportTimeZoneDate {
 
     param(
         $Value
@@ -352,13 +391,13 @@ function ConvertTo-SingaporeDate {
                 [System.Globalization.DateTimeStyles]::AssumeUniversal
             )
 
-        $SingaporeDateTime =
+        $ReportDateTime =
             [System.TimeZoneInfo]::ConvertTime(
                 $DateTimeOffset,
-                $SingaporeTimeZone
+                $ReportTimeZone
             )
 
-        return $SingaporeDateTime.ToString(
+        return $ReportDateTime.ToString(
             "yyyy-MM-dd",
             [System.Globalization.CultureInfo]::InvariantCulture
         )
@@ -462,18 +501,7 @@ function Test-CompletedExecutionStatus {
     $NormalizedStatus =
         Get-NormalizedExecutionStatus $Status
 
-    return $NormalizedStatus -in @(
-        "passed",
-        "failed",
-        "blocked",
-        "not applicable",
-        "notapplicable",
-        "inconclusive",
-        "timeout",
-        "aborted",
-        "warning",
-        "error"
-    )
+    return $NormalizedStatus -in $ExecutedStatuses
 }
 
 
@@ -490,10 +518,25 @@ function Test-NotApplicableStatus {
     $NormalizedStatus =
         Get-NormalizedExecutionStatus $Status
 
-    return (
-        $NormalizedStatus -eq "not applicable" -or
-        $NormalizedStatus -eq "notapplicable"
+    return $NormalizedStatus -in $NotApplicableStatuses
+}
+
+
+# The progress source sheet and its Excel formulas use the fixed words passed / failed / blocked / not applicable.
+function Get-ReportStatus {
+
+    param(
+        [string]$Status
     )
+
+    $NormalizedStatus =
+        Get-NormalizedExecutionStatus $Status
+
+    if ($NormalizedStatus -in $PassedStatuses) { return "passed" }
+    if ($NormalizedStatus -in $FailedStatuses) { return "failed" }
+    if ($NormalizedStatus -in $BlockedStatuses) { return "blocked" }
+    if ($NormalizedStatus -in $NotApplicableStatuses) { return "not applicable" }
+    return $NormalizedStatus
 }
 
 
@@ -633,7 +676,7 @@ function Get-Cycle1E2EProgressData {
 
         $Level2 =
             if ([string]::IsNullOrWhiteSpace([string]$Row.TestSuiteLevel2)) {
-                "Unassigned"
+                [string]$TestReportSettings.UnassignedLabel
             }
             else {
                 [string]$Row.TestSuiteLevel2
@@ -652,11 +695,10 @@ function Get-Cycle1E2EProgressData {
         $Bucket = $Counts[$Level2]
         $Bucket.Total++
 
-        switch (Get-NormalizedExecutionStatus $Row.ExecutionStatus) {
-            "passed"  { $Bucket.Passed++ }
-            "failed"  { $Bucket.Failed++ }
-            "blocked" { $Bucket.Blocked++ }
-        }
+        $RowStatus = Get-NormalizedExecutionStatus $Row.ExecutionStatus
+        if ($RowStatus -in $PassedStatuses) { $Bucket.Passed++ }
+        elseif ($RowStatus -in $FailedStatuses) { $Bucket.Failed++ }
+        elseif ($RowStatus -in $BlockedStatuses) { $Bucket.Blocked++ }
         if (Test-NotApplicableStatus $Row.ExecutionStatus) { $Bucket.NotApplicable++ }
     }
 
@@ -692,26 +734,45 @@ function Get-Cycle1E2EProgressData {
 # 21. PROJECT URL
 # ============================================================
 
+function Get-ProgressActivity {
+
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][array]$Rows
+    )
+
+    # Only dates / date+area pairs that have a planned or executed test are returned.
+    $DateActivity = @{}
+    $PairActivity = @{}
+    $E2ENames = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($Row in $Rows) {
+        if ($null -eq $Row) { continue }
+        $Area = [string]$Row.AreaPath
+        if ([string]::IsNullOrWhiteSpace($Area)) { $Area = [string]$TestReportSettings.UnassignedLabel }
+        $E2E = [string]$Row.TestSuiteLevel2
+        if ([string]::IsNullOrWhiteSpace($E2E)) { $E2E = [string]$TestReportSettings.UnassignedLabel }
+        $null = $E2ENames.Add($E2E)
+        foreach ($Date in @((ConvertTo-ReportDate $Row.TargetDate), (Get-ValidExecutionDate $Row))) {
+            if ($null -eq $Date -or $Date.Year -le 1900) { continue }
+            $DateKey = $Date.Date.ToString('yyyy-MM-dd')
+            $DateActivity[$DateKey] = $Date.Date
+            $PairActivity["$DateKey|$Area"] = [PSCustomObject]@{ Date = $Date.Date; Area = $Area }
+        }
+    }
+    $Dates = @($DateActivity.Values | Sort-Object)
+    return [PSCustomObject]@{
+        Dates = $Dates
+        Pairs = @($PairActivity.Values | Sort-Object Date, Area)
+        E2ENames = @($E2ENames | Sort-Object)
+    }
+}
+
 function Get-ProgressLayoutData {
 
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][array]$Rows
     )
 
-    $Dates = New-Object 'System.Collections.Generic.List[datetime]'
-    foreach ($Row in $Rows) {
-        $TargetDate = ConvertTo-ReportDate $Row.TargetDate
-        $ExecutionDate = Get-ValidExecutionDate $Row
-        if ($null -ne $TargetDate) { $Dates.Add($TargetDate.Date) }
-        if ($null -ne $ExecutionDate) { $Dates.Add($ExecutionDate.Date) }
-    }
-    $UniqueDates = @($Dates | Where-Object { $_.Year -gt 1900 } | Sort-Object -Unique)
-    $Areas = @(
-        $Rows | ForEach-Object {
-            if ([string]::IsNullOrWhiteSpace([string]$_.AreaPath)) { 'Unassigned' }
-            else { [string]$_.AreaPath }
-        } | Sort-Object -Unique
-    )
+    $Activity = Get-ProgressActivity -Rows $Rows
     $Metrics = [ordered]@{
         Planned = 0
         Executed = 0
@@ -726,15 +787,15 @@ function Get-ProgressLayoutData {
     }
     $OverallRows = New-Object 'System.Collections.Generic.List[object]'
     $AreaRows = New-Object 'System.Collections.Generic.List[object]'
-    foreach ($Date in $UniqueDates) {
+    foreach ($Date in $Activity.Dates) {
         $Overall = [ordered]@{ Date = $Date }
         foreach ($Name in $Metrics.Keys) { $Overall[$Name] = $Metrics[$Name] }
         $OverallRows.Add([PSCustomObject]$Overall)
-        foreach ($Area in $Areas) {
-            $AreaRow = [ordered]@{ Date = $Date; Area = $Area }
-            foreach ($Name in $Metrics.Keys) { $AreaRow[$Name] = $Metrics[$Name] }
-            $AreaRows.Add([PSCustomObject]$AreaRow)
-        }
+    }
+    foreach ($Pair in $Activity.Pairs) {
+        $AreaRow = [ordered]@{ Date = $Pair.Date; Area = $Pair.Area }
+        foreach ($Name in $Metrics.Keys) { $AreaRow[$Name] = $Metrics[$Name] }
+        $AreaRows.Add([PSCustomObject]$AreaRow)
     }
     return [PSCustomObject]@{
         Overall = $OverallRows.ToArray()
@@ -761,6 +822,10 @@ function Get-PlanCycleSuites {
             $Parent = Get-ObjectValue $_ 'parentSuite'
             [int](Get-ObjectValue $Parent 'id') -eq $PlanRootId
         } |
+        Where-Object {
+            [string]::IsNullOrWhiteSpace([string]$TestReportSettings.CycleSuiteNamePattern) -or
+            [string](Get-ObjectValue $_ 'name') -match [string]$TestReportSettings.CycleSuiteNamePattern
+        } |
         Sort-Object { [string](Get-ObjectValue $_ 'name') }, { [int](Get-ObjectValue $_ 'id') }
     )
     if ($CycleSuites.Count -eq 0) {
@@ -779,6 +844,23 @@ function Get-SuiteProgressCountFormula {
     return "IF(`$B`$3=`"All`",COUNTIFS($Criteria),COUNTIFS(ProgressSuites,`$B`$3,$Criteria))"
 }
 
+function Get-SuiteProgressListFormula {
+
+    param(
+        [Parameter(Mandatory)][string]$ListName,
+        [Parameter(Mandatory)][int]$Index,
+        [string]$CountName
+    )
+
+    $Lookup = "INDEX($ListName,$Index,MATCH(`$B`$3,ProgressSuiteOptions,0))"
+    $Formula = "IFERROR(IF($Lookup=0,`"`",$Lookup),`"`")"
+    if ($CountName) {
+        # The row right after the last list entry becomes the Total row.
+        $Formula = "IF($Index=INDEX($CountName,1,MATCH(`$B`$3,ProgressSuiteOptions,0))+1,`"Total`",$Formula)"
+    }
+    return $Formula
+}
+
 function Set-SuiteProgressFormulas {
 
     param(
@@ -792,7 +874,7 @@ function Set-SuiteProgressFormulas {
     )
 
     $Workbook = $ExcelPackage.Workbook
-    $Source = $Workbook.Worksheets.Add("Progress Source")
+    $Source = $Workbook.Worksheets.Add([string]$TestReportSettings.Sheets.ProgressSource)
     $Source.Cells["A1"].Value = "Suite"
     $Source.Cells["B1"].Value = "TargetDate"
     $Source.Cells["C1"].Value = "ExecutionDate"
@@ -813,14 +895,11 @@ function Set-SuiteProgressFormulas {
             if ($null -eq $Point) { continue }
             $TargetDate = ConvertTo-ReportDate $Point.TargetDate
             $ExecutionDate = Get-ValidExecutionDate $Point
-            $Status = Get-NormalizedExecutionStatus $Point.ExecutionStatus
-            if (Test-NotApplicableStatus $Point.ExecutionStatus) {
-                $Status = "not applicable"
-            }
+            $Status = Get-ReportStatus $Point.ExecutionStatus
             $Area = [string]$Point.AreaPath
             $E2E = [string]$Point.TestSuiteLevel2
-            if ([string]::IsNullOrWhiteSpace($Area)) { $Area = "Unassigned" }
-            if ([string]::IsNullOrWhiteSpace($E2E)) { $E2E = "Unassigned" }
+            if ([string]::IsNullOrWhiteSpace($Area)) { $Area = [string]$TestReportSettings.UnassignedLabel }
+            if ([string]::IsNullOrWhiteSpace($E2E)) { $E2E = [string]$TestReportSettings.UnassignedLabel }
 
             $Source.Cells[$SourceRow, 1].Value = $SuiteLabel
             $Source.Cells[$SourceRow, 2].Value = $(if ($TargetDate) { $TargetDate.ToOADate() } else { 0 })
@@ -832,6 +911,47 @@ function Set-SuiteProgressFormulas {
         }
     }
 
+    # Per-suite lists of the dates / date+area pairs / E2E groups that have activity. The sheet rows
+    # pick from the list of the suite selected in B3, so the visible rows follow the dropdown.
+    $PointGroups = @([PSCustomObject]@{ Points = @(foreach ($Suite in $RootSuites) { @($ReportsBySuite[[string]$Suite.id]) | Where-Object { $null -ne $_ } }) })
+    foreach ($Suite in $RootSuites) {
+        $PointGroups += [PSCustomObject]@{ Points = @(@($ReportsBySuite[[string]$Suite.id]) | Where-Object { $null -ne $_ }) }
+    }
+    $GroupCount = $PointGroups.Count
+    $ListNames = @('ProgressDateLists', 'ProgressPairDates', 'ProgressPairAreas', 'ProgressE2ELists')
+    $ListHeights = @{}
+    foreach ($ListName in $ListNames) { $ListHeights[$ListName] = 1 }
+    for ($GroupIndex = 0; $GroupIndex -lt $GroupCount; $GroupIndex++) {
+        $Activity = Get-ProgressActivity -Rows $PointGroups[$GroupIndex].Points
+        $Lists = @{
+            ProgressDateLists = @($Activity.Dates | ForEach-Object { $_.ToOADate() })
+            ProgressPairDates = @($Activity.Pairs | ForEach-Object { $_.Date.ToOADate() })
+            ProgressPairAreas = @($Activity.Pairs | ForEach-Object { $_.Area })
+            ProgressE2ELists = @($Activity.E2ENames)
+        }
+        for ($ListIndex = 0; $ListIndex -lt $ListNames.Count; $ListIndex++) {
+            $ListName = $ListNames[$ListIndex]
+            $Column = 21 + $ListIndex * $GroupCount + $GroupIndex
+            $Items = @($Lists[$ListName])
+            if ($ListIndex -ne 2) { $Source.Cells[1, $Column].Value = $Items.Count }
+            for ($ItemIndex = 0; $ItemIndex -lt $Items.Count; $ItemIndex++) {
+                $Source.Cells[($ItemIndex + 2), $Column].Value = $Items[$ItemIndex]
+            }
+            $ListHeights[$ListName] = [Math]::Max($ListHeights[$ListName], $Items.Count)
+        }
+    }
+    for ($ListIndex = 0; $ListIndex -lt $ListNames.Count; $ListIndex++) {
+        $FirstColumn = 21 + $ListIndex * $GroupCount
+        $null = $Workbook.Names.Add(
+            $ListNames[$ListIndex],
+            $Source.Cells[2, $FirstColumn, ($ListHeights[$ListNames[$ListIndex]] + 2), ($FirstColumn + $GroupCount - 1)]
+        )
+    }
+    $CountNames = @{ 0 = 'ProgressDateCounts'; 1 = 'ProgressPairCounts'; 3 = 'ProgressE2ECounts' }
+    foreach ($ListIndex in $CountNames.Keys) {
+        $FirstColumn = 21 + $ListIndex * $GroupCount
+        $null = $Workbook.Names.Add($CountNames[$ListIndex], $Source.Cells[1, $FirstColumn, 1, ($FirstColumn + $GroupCount - 1)])
+    }
     $LastSourceRow = [Math]::Max(2, $SourceRow - 1)
     $SourceColumns = [ordered]@{
         ProgressSuites = 'A'
@@ -922,18 +1042,40 @@ function Set-SuiteProgressFormulas {
 
         $FirstDataRow = $HeaderRow + 1
         $LastDataRow = $Sheet.Dimension.End.Row
-        if ($IsE2E -and $LastDataRow -ge $FirstDataRow) { $LastDataRow-- }
+        if ($IsE2E -and $LastDataRow -ge $FirstDataRow) {
+            $Sheet.DeleteRow($LastDataRow)
+            $LastDataRow--
+        }
+        # One extra row hosts the Total row, which the formulas place right after the last row of the selected suite.
+        if ($LastDataRow -ge $FirstDataRow) {
+            $null = $Sheet.Cells[$LastDataRow, 1, $LastDataRow, $LastColumn].Copy($Sheet.Cells[($LastDataRow + 1), 1])
+            $LastDataRow++
+        }
+
+        $Statuses = @('passed', 'failed', 'blocked', 'not applicable')
+        $TotalExecutions = 'ProgressExecutions,">0",ProgressExecutions,"<="&ProgressReportDate'
+        $CountName = $(if ($IsArea) { 'ProgressPairCounts' } elseif ($IsE2E) { 'ProgressE2ECounts' } else { 'ProgressDateCounts' })
+        $ListName = $(if ($IsArea) { 'ProgressPairDates' } elseif ($IsE2E) { 'ProgressE2ELists' } else { 'ProgressDateLists' })
 
         for ($DataRow = $FirstDataRow; $DataRow -le $LastDataRow; $DataRow++) {
+            $BlankRow = "`$A$DataRow=`"`""
+            $TotalRowTest = "`$A$DataRow=`"Total`""
+            $Sheet.Cells["A$DataRow"].Formula = Get-SuiteProgressListFormula $ListName ($DataRow - $HeaderRow) $CountName
+            if ($IsArea) {
+                $Sheet.Cells["B$DataRow"].Formula = Get-SuiteProgressListFormula 'ProgressPairAreas' ($DataRow - $HeaderRow)
+            }
+
             if ($IsE2E) {
                 $GroupCriteria = "ProgressE2E,`$A$DataRow"
-                $Sheet.Cells["B$DataRow"].Formula = Get-SuiteProgressCountFormula $GroupCriteria
+                $TotalPoints = Get-SuiteProgressCountFormula 'ProgressE2E,"<>"'
+                $Sheet.Cells["B$DataRow"].Formula = "IF($TotalRowTest,$TotalPoints,IF($BlankRow,`"`"," + (Get-SuiteProgressCountFormula $GroupCriteria) + "))"
                 $StatusColumns = [ordered]@{ D = 'passed'; E = 'failed'; F = 'blocked'; G = 'not applicable' }
                 foreach ($Column in $StatusColumns.Keys) {
-                    $Sheet.Cells["$Column$DataRow"].Formula = Get-SuiteProgressCountFormula "$GroupCriteria,ProgressStatuses,`"$($StatusColumns[$Column])`""
+                    $StatusTotal = Get-SuiteProgressCountFormula "ProgressStatuses,`"$($StatusColumns[$Column])`""
+                    $Sheet.Cells["$Column$DataRow"].Formula = "IF($TotalRowTest,$StatusTotal,IF($BlankRow,`"`"," + (Get-SuiteProgressCountFormula "$GroupCriteria,ProgressStatuses,`"$($StatusColumns[$Column])`"") + "))"
                 }
-                $Sheet.Cells["C$DataRow"].Formula = "SUM(D${DataRow}:G$DataRow)"
-                $Sheet.Cells["H$DataRow"].Formula = "B$DataRow-C$DataRow"
+                $Sheet.Cells["C$DataRow"].Formula = "IF($BlankRow,`"`",SUM(D${DataRow}:G$DataRow))"
+                $Sheet.Cells["H$DataRow"].Formula = "IF($BlankRow,`"`",B$DataRow-C$DataRow)"
                 continue
             }
 
@@ -941,73 +1083,59 @@ function Set-SuiteProgressFormulas {
             if ($IsArea) { $GroupCriteria = "ProgressAreas,`$B$DataRow," }
             $Columns = $(if ($IsArea) { @('C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L') } else { @('B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K') })
             $DateCell = "`$A$DataRow"
-            $Sheet.Cells["$($Columns[0])$DataRow"].Formula = Get-SuiteProgressCountFormula "${GroupCriteria}ProgressTargets,$DateCell"
-            $Sheet.Cells["$($Columns[2])$DataRow"].Formula = Get-SuiteProgressCountFormula "${GroupCriteria}ProgressTargets,`">0`",ProgressTargets,`"<=`"&$DateCell"
+            $HideRow = "OR($BlankRow,$DateCell>ProgressReportDate)"
+            $PlannedDaily = Get-SuiteProgressCountFormula "${GroupCriteria}ProgressTargets,$DateCell"
+            $PlannedToDate = Get-SuiteProgressCountFormula "${GroupCriteria}ProgressTargets,`">0`",ProgressTargets,`"<=`"&$DateCell"
+            $PlannedTotal = Get-SuiteProgressCountFormula 'ProgressTargets,">0"'
+            $PlannedToDateTotal = Get-SuiteProgressCountFormula 'ProgressTargets,">0",ProgressTargets,"<="&ProgressReportDate'
+            $ExecutedTotal = Get-SuiteProgressCountFormula $TotalExecutions
+            $Sheet.Cells["$($Columns[0])$DataRow"].Formula = "IF($TotalRowTest,$PlannedTotal,IF($BlankRow,`"`",$PlannedDaily))"
+            $Sheet.Cells["$($Columns[2])$DataRow"].Formula = "IF($TotalRowTest,$PlannedToDateTotal,IF($BlankRow,`"`",$PlannedToDate))"
             $DailyExecuted = Get-SuiteProgressCountFormula "${GroupCriteria}ProgressExecutions,$DateCell"
             $CumulativeCriteria = "${GroupCriteria}ProgressExecutions,`">0`",ProgressExecutions,`"<=`"&$DateCell"
             $CumulativeExecuted = Get-SuiteProgressCountFormula $CumulativeCriteria
-            $Sheet.Cells["$($Columns[1])$DataRow"].Formula = "IF($DateCell>ProgressReportDate,`"`",$DailyExecuted)"
-            $Sheet.Cells["$($Columns[3])$DataRow"].Formula = "IF($DateCell>ProgressReportDate,`"`",$CumulativeExecuted)"
-            $Statuses = @('passed', 'failed', 'blocked', 'not applicable')
+            $Sheet.Cells["$($Columns[1])$DataRow"].Formula = "IF($TotalRowTest,$ExecutedTotal,IF($HideRow,`"`",$DailyExecuted))"
+            $Sheet.Cells["$($Columns[3])$DataRow"].Formula = "IF($TotalRowTest,$ExecutedTotal,IF($HideRow,`"`",$CumulativeExecuted))"
             for ($StatusIndex = 0; $StatusIndex -lt 4; $StatusIndex++) {
+                $StatusTotal = Get-SuiteProgressCountFormula "$TotalExecutions,ProgressStatuses,`"$($Statuses[$StatusIndex])`""
                 $StatusCount = Get-SuiteProgressCountFormula "$CumulativeCriteria,ProgressStatuses,`"$($Statuses[$StatusIndex])`""
-                $Sheet.Cells["$($Columns[$StatusIndex + 4])$DataRow"].Formula = "IF($DateCell>ProgressReportDate,`"`",$StatusCount)"
+                $Sheet.Cells["$($Columns[$StatusIndex + 4])$DataRow"].Formula = "IF($TotalRowTest,$StatusTotal,IF($HideRow,`"`",$StatusCount))"
             }
             $ExecutedToDateCell = "$($Columns[3])$DataRow"
             $PlannedToDateCell = "$($Columns[2])$DataRow"
-            $Sheet.Cells["$($Columns[8])$DataRow"].Formula = "IF($DateCell>ProgressReportDate,`"`",$ExecutedToDateCell-$PlannedToDateCell)"
-            $Sheet.Cells["$($Columns[9])$DataRow"].Formula = "IF($DateCell>ProgressReportDate,`"`",IFERROR($ExecutedToDateCell/$PlannedToDateCell,0))"
+            $Sheet.Cells["$($Columns[8])$DataRow"].Formula = "IF($TotalRowTest,$ExecutedToDateCell-$PlannedToDateCell,IF($HideRow,`"`",$ExecutedToDateCell-$PlannedToDateCell))"
+            $Sheet.Cells["$($Columns[9])$DataRow"].Formula = "IF($TotalRowTest,IFERROR($ExecutedToDateCell/$PlannedToDateCell,0),IF($HideRow,`"`",IFERROR($ExecutedToDateCell/$PlannedToDateCell,0)))"
         }
 
-        if ($IsE2E -and $LastDataRow -ge $FirstDataRow) {
-            $TotalRow = $LastDataRow + 1
-            foreach ($Column in @('B', 'C', 'D', 'E', 'F', 'G', 'H')) {
-                $Sheet.Cells["$Column$TotalRow"].Formula = "SUM(${Column}${FirstDataRow}:$Column$LastDataRow)"
-            }
-            $Sheet.Cells[$PlannedCell].Formula = "B$TotalRow"
-            $Sheet.Cells[$ExecutedCell].Formula = "C$TotalRow"
-            $Sheet.Cells[$PendingCell].Formula = "H$TotalRow"
+        if ($IsE2E) {
+            $StatusSum = (@('passed', 'failed', 'blocked', 'not applicable') | ForEach-Object { '(' + (Get-SuiteProgressCountFormula "ProgressStatuses,`"$_`"") + ')' }) -join '+'
+            $Sheet.Cells[$PlannedCell].Formula = Get-SuiteProgressCountFormula 'ProgressE2E,"<>"'
+            $Sheet.Cells[$ExecutedCell].Formula = $StatusSum
+            $Sheet.Cells[$PendingCell].Formula = "$PlannedCell-$ExecutedCell"
         }
-        if (-not $IsE2E) {
-            $TotalRow = [Math]::Max($HeaderRow, $LastDataRow) + 1
-            $Columns = $(if ($IsArea) { @('C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L') } else { @('B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K') })
-            $Sheet.Cells["A$TotalRow"].Value = 'Total'
-            if ($IsArea) { $Sheet.Cells["A${TotalRow}:B$TotalRow"].Merge = $true }
-            $TotalExecutions = 'ProgressExecutions,">0",ProgressExecutions,"<="&ProgressReportDate'
-            $Sheet.Cells["$($Columns[0])$TotalRow"].Formula = Get-SuiteProgressCountFormula 'ProgressTargets,">0"'
-            $Sheet.Cells["$($Columns[1])$TotalRow"].Formula = Get-SuiteProgressCountFormula $TotalExecutions
-            $Sheet.Cells["$($Columns[2])$TotalRow"].Formula = Get-SuiteProgressCountFormula 'ProgressTargets,">0",ProgressTargets,"<="&ProgressReportDate'
-            $Sheet.Cells["$($Columns[3])$TotalRow"].Formula = Get-SuiteProgressCountFormula $TotalExecutions
-            $Statuses = @('passed', 'failed', 'blocked', 'not applicable')
-            for ($StatusIndex = 0; $StatusIndex -lt $Statuses.Count; $StatusIndex++) {
-                $Sheet.Cells["$($Columns[$StatusIndex + 4])$TotalRow"].Formula = Get-SuiteProgressCountFormula "$TotalExecutions,ProgressStatuses,`"$($Statuses[$StatusIndex])`""
+        if ($LastDataRow -ge $FirstDataRow) {
+            # The row the formulas label "Total" is styled as the total row; it moves with the selected suite.
+            $TotalRule = $Sheet.ConditionalFormatting.AddExpression($Sheet.Cells[$FirstDataRow, 1, $LastDataRow, $LastColumn])
+            $TotalRule.Formula = "`$A$FirstDataRow=`"Total`""
+            $TotalRule.Style.Fill.BackgroundColor.Color = [System.Drawing.Color]::FromArgb(31, 78, 121)
+            $TotalRule.Style.Font.Color.Color = [System.Drawing.Color]::White
+            $TotalRule.Style.Font.Bold = $true
+            foreach ($Edge in @('Top', 'Bottom', 'Left', 'Right')) {
+                $TotalRule.Style.Border.$Edge.Style = 'Thin'
+                $TotalRule.Style.Border.$Edge.Color.Color = [System.Drawing.Color]::Black
             }
-            $TotalExecutedCell = "$($Columns[3])$TotalRow"
-            $TotalPlannedCell = "$($Columns[2])$TotalRow"
-            $Sheet.Cells["$($Columns[8])$TotalRow"].Formula = "$TotalExecutedCell-$TotalPlannedCell"
-            $Sheet.Cells["$($Columns[9])$TotalRow"].Formula = "IFERROR($TotalExecutedCell/$TotalPlannedCell,0)"
-        }
-        if (-not $IsE2E -or $LastDataRow -ge $FirstDataRow) {
-            $TotalRange = $Sheet.Cells[$TotalRow, 1, $TotalRow, $LastColumn]
-            $TotalRange.Style.Fill.PatternType = 'Solid'
-            $TotalRange.Style.Fill.BackgroundColor.SetColor([System.Drawing.Color]::FromArgb(31, 78, 121))
-            $TotalRange.Style.Font.Color.SetColor([System.Drawing.Color]::White)
-            $TotalRange.Style.Font.Bold = $true
-            $TotalRange.Style.HorizontalAlignment = 'Center'
-            $TotalRange.Style.VerticalAlignment = 'Center'
-            $TotalRange.Style.Numberformat.Format = '0'
-            $TotalRange.Style.Border.Top.Style = 'Thin'
-            $TotalRange.Style.Border.Bottom.Style = 'Thin'
-            $TotalRange.Style.Border.Left.Style = 'Thin'
-            $TotalRange.Style.Border.Right.Style = 'Thin'
-            $Sheet.Cells["A$TotalRow"].Style.HorizontalAlignment = 'Left'
-            $Sheet.Cells["A$TotalRow"].Style.Numberformat.Format = 'General'
-            if (-not $IsE2E) {
-                $Sheet.Cells["$($Columns[9])$TotalRow"].Style.Numberformat.Format = '0.0%'
-            }
-            $Sheet.Row($TotalRow).Height = 22
         }
         $Sheet.View.FreezePanes($FirstDataRow, $(if ($IsArea -or $IsE2E) { 2 } else { 1 }))
+        if ($LastDataRow -ge $FirstDataRow) {
+            # Rows beyond what the selected suite needs render as empty: no fill, no borders.
+            $BlankRule = $Sheet.ConditionalFormatting.AddExpression($Sheet.Cells[$FirstDataRow, 1, $LastDataRow, $LastColumn])
+            $BlankRule.Formula = "`$A$FirstDataRow=`"`""
+            $BlankRule.Style.Fill.BackgroundColor.Color = [System.Drawing.Color]::White
+            foreach ($Edge in @('Top', 'Bottom', 'Left', 'Right')) {
+                $BlankRule.Style.Border.$Edge.Style = 'Thin'
+                $BlankRule.Style.Border.$Edge.Color.Color = [System.Drawing.Color]::White
+            }
+        }
         if ($LastDataRow -ge $FirstDataRow) {
             $Sheet.Cells[$HeaderRow, 1, $LastDataRow, $LastColumn].AutoFilter = $true
             if (-not $IsE2E) {
@@ -1050,8 +1178,8 @@ function Set-SuiteProgressFormulas {
         }
     }
     $OverallSheet = $Workbook.Worksheets[$OverallSheetName]
-    $OverallTotalRow = $OverallSheet.Dimension.End.Row
-    $SummaryStartRow = $OverallTotalRow + 2
+    # The dashboard goes below the last table row; its figures come from the hidden source sheet because the Total row moves with the suite filter.
+    $SummaryStartRow = $OverallSheet.Dimension.End.Row + 2
     $SummaryEndRow = $SummaryStartRow + 20
     $SummaryTitleRow = $SummaryStartRow + 1
     $SummaryCountRow = $SummaryStartRow + 3
@@ -1062,16 +1190,20 @@ function Set-SuiteProgressFormulas {
     $SummaryPassLabelRow = $SummaryStartRow + 14
     $OverallReference = "'" + $OverallSheetName.Replace("'", "''") + "'!"
     $ChartStatuses = @('Passed', 'Failed', 'Blocked', 'Not applicable')
-    $ChartColumns = @('F', 'G', 'H', 'I')
+    $ChartStatusKeys = @('passed', 'failed', 'blocked', 'not applicable')
     $ChartColors = @('209B24', 'C71920', '0070C0', 'EF7100')
+    $OverallSuiteCell = $OverallReference + '$B$3'
     $Source.Cells["L1"].Value = 'Chart status'
     $Source.Cells["M1"].Value = 'Chart count'
     for ($StatusIndex = 0; $StatusIndex -lt $ChartStatuses.Count; $StatusIndex++) {
         $ChartRow = $StatusIndex + 2
-        $CountReference = "$OverallReference$($ChartColumns[$StatusIndex])$OverallTotalRow"
-        $Source.Cells[$ChartRow, 13].Formula = $CountReference
-        $Source.Cells[$ChartRow, 12].Formula = "TEXT($CountReference,`"0`")&`"  $($ChartStatuses[$StatusIndex])`""
+        $CountFormula = (Get-SuiteProgressCountFormula "ProgressExecutions,`">0`",ProgressExecutions,`"<=`"&ProgressReportDate,ProgressStatuses,`"$($ChartStatusKeys[$StatusIndex])`"").Replace('$B$3', $OverallSuiteCell)
+        $Source.Cells[$ChartRow, 13].Formula = $CountFormula
+        $Source.Cells[$ChartRow, 12].Formula = "TEXT(M$ChartRow,`"0`")&`"  $($ChartStatuses[$StatusIndex])`""
     }
+    $Source.Cells['M7'].Formula = (Get-SuiteProgressCountFormula 'ProgressExecutions,">0",ProgressExecutions,"<="&ProgressReportDate').Replace('$B$3', $OverallSuiteCell)
+    $ExecutedReference = $Source.Cells['M7'].FullAddress
+    $PassedReference = $Source.Cells['M2'].FullAddress
     $StatusChart = $OverallSheet.Drawings.AddChart(
         'OverallExecutionStatus',
         [OfficeOpenXml.Drawing.Chart.eChartType]::Doughnut
@@ -1140,8 +1272,6 @@ function Set-SuiteProgressFormulas {
     $OverallSheet.Cells["C$SummaryCountLabelRow"].Value = 'Test plans'
     $OverallSheet.Cells["G$SummaryCountRow"].Formula = Get-SuiteProgressCountFormula 'ProgressSuites,"<>"'
     $OverallSheet.Cells["G$SummaryCountLabelRow"].Value = 'Test points'
-    $ExecutedReference = "E$OverallTotalRow"
-    $PassedReference = "F$OverallTotalRow"
     $OverallSheet.Cells["C$SummaryRunRow"].Formula = "TEXT($ExecutedReference,`"0`")&`" (`"&TEXT($ExecutedReference,`"0`")&`" / `"&TEXT(G$SummaryCountRow,`"0`")&`")`""
     $OverallSheet.Cells["C$SummaryRunLabelRow"].Value = 'Test points run'
     $OverallSheet.Cells["C$SummaryPassRow"].Formula = "TEXT(IFERROR($PassedReference/$ExecutedReference,0),`"0%`")&`" (`"&TEXT($PassedReference,`"0`")&`" / `"&TEXT($ExecutedReference,`"0`")&`")`""
@@ -1158,7 +1288,7 @@ function Set-SuiteProgressFormulas {
     $Source.Cells['Q1'].Value = 'Run fraction'
     $Source.Cells['P2'].Value = 'Run'
     $Source.Cells['P3'].Value = 'Pending'
-    $Source.Cells['Q2'].Formula = "IFERROR($OverallReference$ExecutedReference/${OverallReference}G$SummaryCountRow,0)"
+    $Source.Cells['Q2'].Formula = "IFERROR($ExecutedReference/${OverallReference}G$SummaryCountRow,0)"
     $Source.Cells['Q3'].Formula = '1-Q2'
     $Source.Cells['S2'].Formula = 'TEXT(Q2,"0%")'
     $RunChart = $OverallSheet.Drawings.AddChart('OverallRunProgress', [OfficeOpenXml.Drawing.Chart.eChartType]::Doughnut)
@@ -1239,7 +1369,7 @@ $BaseUrl =
 # ============================================================
 
 # Opens a dropdown of the test plans found in Azure DevOps and requires the user to pick one before
-# the report can be generated; same WPF selection-window technique as Auto-Release-Note.ps1's pipeline
+# the report can be generated; same WPF selection-window technique as auto-release-note.ps1's pipeline
 # picker (Select-AdoPipelineAndRuns), just a single mandatory ComboBox instead of a pipeline+runs grid.
 function Select-AdoTestPlan {
     param(
@@ -1388,12 +1518,12 @@ $AllFields =
 $TargetDateFields = @(
     $AllFields |
     Where-Object {
-        (Get-ObjectValue $_ "name") -ceq "Target Date"
+        (Get-ObjectValue $_ "name") -ceq [string]$TestReportSettings.TargetDateFieldName
     }
 )
 
 if ($TargetDateFields.Count -ne 1) {
-    throw "Expected exactly one Azure DevOps field named 'Target Date'."
+    throw "Expected exactly one Azure DevOps field named '$($TestReportSettings.TargetDateFieldName)'."
 }
 
 $TargetDateReferenceName =
@@ -1460,20 +1590,23 @@ $ReportsBySuite = @{}
 
 $UsedSuiteLabels = @{ All = $true }
 $UsedSheetNames = @{}
-foreach ($SheetName in @($Cycle1OverallProgressSheet, $Cycle1AreaProgressSheet, $Cycle1E2EProgressSheet, 'Progress Source')) {
+foreach ($SheetName in @($Cycle1OverallProgressSheet, $Cycle1AreaProgressSheet, $Cycle1E2EProgressSheet, [string]$TestReportSettings.Sheets.ProgressSource)) {
     $UsedSheetNames[$SheetName] = $true
 }
 $RootSuites = @(
     foreach ($Suite in @(Get-PlanCycleSuites -Plan $SelectedPlan[0] -Suites $Suites)) {
         $SuiteId = [string](Get-ObjectValue $Suite 'id')
         $SuiteName = [string](Get-ObjectValue $Suite 'name')
-        $Label = $SuiteName -replace '^SIT-', ''
-        if ([string]::IsNullOrWhiteSpace($Label)) { $Label = "Suite $SuiteId" }
+        $Label = $SuiteName
+        if (![string]::IsNullOrEmpty([string]$TestReportSettings.CycleSuitePrefix)) {
+            $Label = $Label -replace ('^' + [regex]::Escape([string]$TestReportSettings.CycleSuitePrefix)), ''
+        }
+        if ([string]::IsNullOrWhiteSpace($Label)) { $Label = "$($TestReportSettings.UnnamedSuiteLabel) $SuiteId" }
         while ($UsedSuiteLabels.ContainsKey($Label)) { $Label += " ($SuiteId)" }
         $UsedSuiteLabels[$Label] = $true
 
         $SheetBase = ($SuiteName -replace '[\\/?*:\[\]\x00-\x1F]', '_').Trim().Trim("'")
-        if ([string]::IsNullOrWhiteSpace($SheetBase)) { $SheetBase = "Suite $SuiteId" }
+        if ([string]::IsNullOrWhiteSpace($SheetBase)) { $SheetBase = "$($TestReportSettings.UnnamedSuiteLabel) $SuiteId" }
         $SheetName = $SheetBase.Substring(0, [Math]::Min(31, $SheetBase.Length))
         $SheetSuffix = 1
         while ($UsedSheetNames.ContainsKey($SheetName)) {
@@ -1680,7 +1813,7 @@ foreach ($RootSuite in $RootSuites) {
                     if (Test-ValidAdoDate $RawTargetDate) {
 
                         $TargetDate =
-                            ConvertTo-SingaporeDate $RawTargetDate
+                            ConvertTo-ReportTimeZoneDate $RawTargetDate
                     }
                 }
             }
@@ -1759,7 +1892,7 @@ foreach ($RootSuite in $RootSuites) {
                 ) {
 
                     $ConvertedExecutionDate =
-                        ConvertTo-SingaporeDate $RawExecutionDate
+                        ConvertTo-ReportTimeZoneDate $RawExecutionDate
 
                     if (Test-ValidAdoDate $ConvertedExecutionDate) {
                         $LastResultExecutionDate =
@@ -2036,7 +2169,7 @@ try {
         $OverallWorksheet.Cells["A1:K1"].Merge = $true
 
         $OverallWorksheet.Cells["A1"].Value =
-            "Cycle 1 - Overall Progress View"
+            [string]$TestReportSettings.Titles.Overall
 
         $OverallWorksheet.Cells["A1:K1"].Style.Fill.PatternType =
             "Solid"
@@ -2373,7 +2506,7 @@ try {
             $true
 
         $AreaWorksheet.Cells["A1"].Value =
-            "Cycle 1 - Area-wise Progress View"
+            [string]$TestReportSettings.Titles.Area
 
         $AreaWorksheet.Cells[
             "A1:L1"
@@ -2735,7 +2868,7 @@ try {
         $E2EWorksheet.Row(1).Height = 28
 
         $E2EWorksheet.Cells["A3"].Value = "Cycle (select)"
-        $E2EWorksheet.Cells["B3"].Value = "Cycle 1"
+        $E2EWorksheet.Cells["B3"].Value = [string]$TestReportSettings.DefaultCycleLabel
         $E2EWorksheet.Cells["A3"].Style.Fill.PatternType = "Solid"
         $E2EWorksheet.Cells["A3"].Style.Fill.BackgroundColor.SetColor(
             $HeaderColor
@@ -2870,7 +3003,7 @@ try {
         -ExcelPackage $ExcelPackage `
         -ReportsBySuite $ReportsBySuite `
         -RootSuites $RootSuites `
-        -ReportDate $SingaporeToday `
+        -ReportDate $ReportToday `
         -OverallSheetName $Cycle1OverallProgressSheet `
         -AreaSheetName $Cycle1AreaProgressSheet `
         -E2ESheetName $Cycle1E2EProgressSheet
