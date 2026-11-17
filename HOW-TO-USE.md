@@ -117,6 +117,10 @@ npm --version
 pwsh --version     # 7.x
 ```
 
+> **If this fails:** "is not recognized" means the tool is not installed or the terminal was not reopened.
+> Reopen the terminal and retry; if still missing, install it from its download page (`winget` may be
+> unavailable). Details: [section 12](#12-troubleshooting-and-faq).
+
 Install the PowerShell modules from **PowerShell 7** (`pwsh`), once per user:
 
 ```powershell
@@ -125,8 +129,87 @@ pwsh -NoProfile -Command "Install-Module Az.Accounts, ImportExcel -Scope Current
 
 Accept the prompt to trust the PowerShell Gallery if asked.
 
+> **If this fails:** run `pwsh -NoProfile -Command "Set-PSRepository PSGallery -InstallationPolicy Trusted"`
+> and install again. Behind a proxy or firewall, ask IT to allow `powershellgallery.com`. If a report later says
+> the module is not found, you installed it from Windows PowerShell 5.1; run the command from `pwsh`.
+
 For the Copilot Bridge: open VS Code, install the **GitHub Copilot** extension, and sign in with an
 account that has Copilot access.
+
+### Azure sign-in (Az.Accounts)
+
+The reports use your Azure sign-in for **Azure DevOps** (`ado-config.ps1`) and for **SharePoint**
+(Microsoft Graph, see below). There are no stored keys or passwords.
+
+```powershell
+# Check the module and any existing session (run in PowerShell 7)
+pwsh -NoProfile -Command "Get-Module -ListAvailable Az.Accounts | Select-Object Name, Version"
+pwsh -NoProfile -Command "Get-AzContext"
+
+# Sign in manually (optional: the reports do this for you when no session exists)
+pwsh -NoProfile -Command "Connect-AzAccount"
+
+# Sign in to a specific tenant (the tenant that owns your Azure DevOps / SharePoint)
+pwsh -NoProfile -Command "Connect-AzAccount -Tenant '<tenant-id-or-domain>'"
+
+# Update the module if sign-in or token errors appear
+pwsh -NoProfile -Command "Update-Module Az.Accounts -Scope CurrentUser"
+```
+
+How it behaves:
+- If `Get-AzContext` returns nothing, the report opens a sign-in window on the machine running the backend.
+  After that the session is cached, so later reports reuse it.
+- Sign in with the work account that has access to the Azure DevOps organization. An Azure subscription is
+  **not** required; if the sign-in says "no subscriptions found", the sign-in still works for Azure DevOps.
+- To sign out, or to switch to a different account (for example after a wrong-account or "TF400813 /
+  not authorized" error), disconnect and clear the cache, then run the report again so it asks you to sign in:
+
+```powershell
+pwsh -NoProfile -Command "Disconnect-AzAccount"        # sign out of the current account
+pwsh -NoProfile -Command "Clear-AzContext -Force"       # remove all cached accounts and tokens
+pwsh -NoProfile -Command "Get-AzContext"                # should now return nothing
+```
+
+### Excel output (ImportExcel)
+
+Reports write `.xlsx` files with the **ImportExcel** module. Excel itself does **not** need to be installed.
+
+```powershell
+pwsh -NoProfile -Command "Install-Module ImportExcel -Scope CurrentUser"
+pwsh -NoProfile -Command "Get-Module -ListAvailable ImportExcel | Select-Object Name, Version"
+pwsh -NoProfile -Command "Update-Module ImportExcel -Scope CurrentUser"
+```
+
+- Close the generated workbook in Excel before generating the same report again, or the file is locked.
+- Where it is supported, `-ReportFormat Csv` avoids the module entirely.
+- The Test Report's suite dropdown (cell `B3`) is formula-driven. Excel recalculates it on opening; if you
+  open the file in a viewer that does not recalculate formulas, you will see stale or empty values.
+
+### SharePoint through Microsoft Graph
+
+**Release Notes** and **Deployment Notes** read a SharePoint list. By default (`Api = 'Graph'` in
+`deployment-settings.psd1`) they call Microsoft Graph with the same Azure sign-in, so no separate app
+registration or client secret is needed.
+
+```powershell
+# Confirm you can get a Graph token for the tenant that owns the SharePoint site
+pwsh -NoProfile -Command "Connect-AzAccount -Tenant '<sharepoint-tenant-id>'; Get-AzAccessToken -ResourceUrl 'https://graph.microsoft.com' -TenantId '<sharepoint-tenant-id>' | Select-Object ExpiresOn"
+
+# Run a report against the REST API instead of Graph (if Graph is blocked for your account)
+pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\server\scripts\reports\auto-deployment-note.ps1 -SharePointApi SharePointRest
+```
+
+Set these in `server/scripts/config/deployment-settings.psd1`:
+- `SharePoint.SiteUrl`: the site, for example `https://<tenant>.sharepoint.com/sites/<site>`.
+- `SharePoint.ListName`: the list that holds the changesets.
+- `SharePoint.TenantId`: the tenant that owns the site. If this differs from your Azure DevOps tenant, you
+  are asked to sign in to that tenant the first time.
+- `SharePoint.Api`: `Graph` (default) or `SharePointRest`. `SharePointRest` requests a token for the
+  SharePoint host instead of Graph.
+
+Your account needs at least read access to the SharePoint site and list. If your organization requires
+admin consent for Graph access, ask your Microsoft 365 admin to approve it. Access to Azure DevOps does not
+grant SharePoint access, so a SharePoint failure in Release Notes only logs a warning.
 
 ---
 
@@ -143,6 +226,11 @@ this guide runs from this root folder.
 
 `npm run install:all` installs the root, `server/` and `client/` dependencies. Run it on first setup and
 after dependency changes, not on every start.
+
+> **If this fails:** check `node --version` is 20 or later. Delete the `node_modules` folder of the part that
+> failed (root, `server\` or `client\`) and run `npm run install:all` again. For network errors, retry on a
+> stable connection, or set a proxy with `npm config set proxy <url>`. If `git clone` is refused, check you have
+> access to the repository, or copy the folder instead.
 
 ---
 
@@ -168,6 +256,10 @@ Open **http://localhost:3030**, then:
 
 Once both services are up you may close the Setup Page; the app keeps working. Use its **Stop** buttons for
 services it started and **Logs** on a service card to see errors.
+
+> **If a service does not start:** open **Logs** on its card and read the first error. "Address already in
+> use" means a port is taken: run `npm run stop:ports`, then **Start** again. A missing-module error means
+> step 3 did not finish: run `npm run install:all`.
 
 ### Option B — Manual
 
@@ -568,6 +660,40 @@ output\                       git-ignored; holds the workspace above plus:
 ---
 
 ## 12. Troubleshooting and FAQ
+
+### If something fails, work through it in this order
+
+Fix problems at the earliest stage that fails; later stages depend on earlier ones. After each fix, re-run
+only the step that failed.
+
+| Stage | Symptom | What to do |
+|---|---|---|
+| 1. Tools | `node`, `npm`, `pwsh` or `git` "is not recognized" | Install it (section 2), then **close and reopen the terminal** so `PATH` refreshes. Confirm with `node --version`, `pwsh --version`. |
+| 1. Tools | `winget` is not recognized | Use the download pages: https://nodejs.org, https://aka.ms/powershell, https://git-scm.com. |
+| 2. Modules | `Install-Module` asks about an untrusted repository or NuGet | Answer **Y**. To avoid the prompt: `pwsh -NoProfile -Command "Set-PSRepository PSGallery -InstallationPolicy Trusted"`, then install again. |
+| 2. Modules | `Install-Module` fails behind a proxy or firewall | Ask IT to allow `powershellgallery.com`, or install from a machine with access using `Save-Module ImportExcel -Path .\modules` and copy the folder into `$HOME\Documents\PowerShell\Modules`. |
+| 2. Modules | Module installed but "not found" | It was installed for Windows PowerShell 5.1 only. Install it from **`pwsh`** (PowerShell 7), as shown in section 2. |
+| 3. Dependencies | `npm run install:all` fails | Check `node --version` is 20+. Delete the failing folder's `node_modules` (and `package-lock.json` only if the error mentions it), then run `npm run install:all` again. For network errors, retry on a stable connection; for a proxy, set `npm config set proxy <url>`. |
+| 4. Start | Service will not start / port in use | `npm run stop:ports`, then start again. Check **Logs** on the service card. |
+| 5. AI provider | Generation fails immediately | Open **LLM Settings**: fix the credentials, or start VS Code with the bridge installed (pill must be green). |
+| 6. Azure sign-in | Sign-in window never opens, loops, or the wrong account is used | `Disconnect-AzAccount`, then `Clear-AzContext -Force`, then re-run the report (see "Azure sign-in" in section 2). |
+| 6. Azure DevOps | 401 / 403 / "not authorized" | Your account lacks access to the organization or project. Confirm the values in `ado-config.ps1`, sign in with the right account, or ask an admin for access. |
+| 7. SharePoint | Lookup fails or returns nothing | Check `SiteUrl`, `ListName`, `TenantId` in `deployment-settings.psd1`; sign in to that tenant; try `-SharePointApi SharePointRest`. Release Notes only logs a warning and continues. |
+| 8. Output | Excel file cannot be written | Close the workbook if it is open and run again. For the Release and Deployment notes you can also run with `-ReportFormat Csv`. |
+| 8. Output | Word note not created | Install Microsoft Word (desktop). The Deployment Note can also be run with `-SkipWordNote` to skip it. |
+
+If a report still fails, run it directly so the full error is visible (section 8.1):
+
+```powershell
+pwsh -NoProfile -STA -ExecutionPolicy Bypass -File .\server\scripts\reports\test-report.ps1
+```
+
+Read the **first** red error, not the last: later errors are usually a consequence. Include that message when
+asking for help, along with the script name and the stage above.
+
+**If you hit a problem that is not listed:** do not edit the scripts to bypass it. Re-run the failing step on
+its own, note the exact message, and check the **Logs** on the Setup Page and the files in `output\reports`
+or `output\analyzers`.
 
 **I see the old "AI First Delivery" app, not HOYA-AI-Adoption.**
 Another app holds 8080 or 5173. Stop it (`npm run stop:ports`), start this app's services, and hard-refresh
