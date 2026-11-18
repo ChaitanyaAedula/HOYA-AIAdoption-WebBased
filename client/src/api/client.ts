@@ -1,28 +1,17 @@
 // HOYA-AI-Adoption API client — typed wrappers for every endpoint in SPEC §10.
-// Every request injects X-Projects-Root from localStorage["afd:projectsRoot"].
 
 const BASE = "/api";
 
-function wsHeaders(extra?: Record<string, string>): Record<string, string> {
-  const p = localStorage.getItem("afd:projectsRoot");
-  const base: Record<string, string> = p ? { "X-Projects-Root": p } : {};
-  return extra ? { ...base, ...extra } : base;
-}
-
-async function getJson<T>(path: string, extraHeaders?: Record<string, string>): Promise<T> {
-  const r = await fetch(`${BASE}${path}`, { headers: wsHeaders(extraHeaders) });
+async function getJson<T>(path: string): Promise<T> {
+  const r = await fetch(`${BASE}${path}`);
   if (!r.ok) throw new Error(await errMessage(r));
   return r.json() as Promise<T>;
 }
 
-async function postJson<TRes, TBody>(
-  path: string,
-  body: TBody,
-  extraHeaders?: Record<string, string>,
-): Promise<TRes> {
+async function postJson<TRes, TBody>(path: string, body: TBody): Promise<TRes> {
   const r = await fetch(`${BASE}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...wsHeaders(extraHeaders) },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
   if (!r.ok) throw new Error(await errMessage(r));

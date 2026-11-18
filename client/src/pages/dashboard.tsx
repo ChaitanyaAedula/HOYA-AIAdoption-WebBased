@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, type ProjectSummary } from "../api/client";
-import { useProjectContext } from "../components/project-context";
 
 export function Dashboard() {
   const navigate = useNavigate();
-  const { workspacePath } = useProjectContext();
 
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -30,7 +28,7 @@ export function Dashboard() {
   useEffect(() => {
     loadProjects();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspacePath]);
+  }, []);
 
   async function createProject(e: React.FormEvent) {
     e.preventDefault();

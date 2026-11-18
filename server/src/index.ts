@@ -26,16 +26,8 @@ function main(): void {
   // Uploads arrive base64-encoded in JSON bodies.
   app.use(express.json({ limit: "25mb" }));
 
-  // Workspace middleware: X-Projects-Root header → res.locals.projectsRoot.
-  app.use((req, res, next) => {
-    const hdr = req.headers["x-projects-root"];
-    if (typeof hdr === "string" && hdr.trim()) res.locals.projectsRoot = hdr.trim();
-    next();
-  });
-
   app.get("/api/health", async (_req, res) => {
-    const wsOverride = res.locals.projectsRoot as string | undefined;
-    const wsRoot = projectsRoot(wsOverride);
+    const wsRoot = projectsRoot();
     const wsEnvPath = join(wsRoot, ".env");
     let wsProvider = "";
     try {
