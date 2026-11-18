@@ -25,7 +25,7 @@ export function Settings() {
           <h2 className="section-title">Connected systems</h2>
           <p className="hint">
             Read-only, for reference. These are configured in <code>server/scripts/config</code>
-            (<code>ado-config.ps1</code> and <code>deployment-settings.psd1</code>), not editable here.
+            (<code>ado-settings.psd1</code> and <code>deployment-settings.psd1</code>), not editable here.
           </p>
         </div>
         <div className="row">

@@ -31,20 +31,7 @@ function wsRoot(res: import("express").Response): string {
   return projectsRoot(res.locals.projectsRoot as string | undefined);
 }
 
-// Pulls a `$Name = "value"` / `$Name = 'value'` assignment out of a PowerShell script's source.
-// These connection details (ADO org/project, SharePoint site/library) are hardcoded script
-// parameters/variables rather than workspace settings, so this just reads them back for display.
-function extractPs1Value(filePath: string, varName: string): string | undefined {
-  try {
-    const text = readFileSync(filePath, "utf-8");
-    const m = new RegExp(`\\$${varName}\\s*=\\s*['"]([^'"]*)['"]`).exec(text);
-    return m?.[1];
-  } catch {
-    return undefined;
-  }
-}
-
-// Reads a `Key = 'value'` entry from deployment-settings.psd1 (the key is not prefixed with `$`).
+// Reads a `Key = 'value'` entry from a settings .psd1 file (the key is not prefixed with `$`).
 function extractSettingsValue(filePath: string, key: string): string | undefined {
   try {
     const text = readFileSync(filePath, "utf-8");
@@ -56,11 +43,12 @@ function extractSettingsValue(filePath: string, key: string): string | undefined
 }
 
 configRouter.get("/connections", (_req, res) => {
-  const adoConfigPath = join(APP_ROOT, "server", "scripts", "reports", "ado-config.ps1");
-  const settingsPath = join(APP_ROOT, "server", "scripts", "config", "deployment-settings.psd1");
+  const configDir = join(APP_ROOT, "server", "scripts", "config");
+  const adoSettingsPath = join(configDir, "ado-settings.psd1");
+  const settingsPath = join(configDir, "deployment-settings.psd1");
   res.json({
-    adoOrganization: extractPs1Value(adoConfigPath, "Organization"),
-    adoProject: extractPs1Value(adoConfigPath, "Project"),
+    adoOrganization: extractSettingsValue(adoSettingsPath, "Organization"),
+    adoProject: extractSettingsValue(adoSettingsPath, "Project"),
     sharePointSiteUrl: extractSettingsValue(settingsPath, "SiteUrl"),
     changesetLibraryName: extractSettingsValue(settingsPath, "ListName"),
   });
