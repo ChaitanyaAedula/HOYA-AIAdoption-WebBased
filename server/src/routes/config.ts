@@ -56,7 +56,7 @@ function extractSettingsValue(filePath: string, key: string): string | undefined
 }
 
 configRouter.get("/connections", (_req, res) => {
-  const adoConfigPath = join(APP_ROOT, "server", "scripts", "config", "ado-config.ps1");
+  const adoConfigPath = join(APP_ROOT, "server", "scripts", "reports", "ado-config.ps1");
   const settingsPath = join(APP_ROOT, "server", "scripts", "config", "deployment-settings.psd1");
   res.json({
     adoOrganization: extractPs1Value(adoConfigPath, "Organization"),

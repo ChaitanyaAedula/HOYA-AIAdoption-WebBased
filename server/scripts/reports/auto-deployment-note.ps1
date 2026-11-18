@@ -516,7 +516,7 @@ if ($ReportFormat -eq 'Excel') {
 }
 
 Write-DeploymentProgress -Percent 10 -Status 'Authenticating to Azure DevOps; complete any sign-in prompt.'
-. "$PSScriptRoot\..\config\ado-config.ps1"
+. "$PSScriptRoot\ado-config.ps1"
 if ([string]::IsNullOrWhiteSpace($Organization) -or [string]::IsNullOrWhiteSpace($Project) -or !$Headers) {
 	throw 'ado-config.ps1 must provide Organization, Project, and authenticated Headers.'
 }

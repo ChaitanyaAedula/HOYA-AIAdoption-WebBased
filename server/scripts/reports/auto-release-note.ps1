@@ -1842,7 +1842,7 @@ if ($ReportFormat -eq 'Excel') {
 
 $ReleaseNoteStage = 'Azure DevOps authentication (ado-config.ps1)'
 Write-Host 'Loading Azure DevOps authentication...' -ForegroundColor Cyan
-. "$PSScriptRoot\..\config\ado-config.ps1"
+. "$PSScriptRoot\ado-config.ps1"
 
 if ([string]::IsNullOrWhiteSpace($Organization) -or [string]::IsNullOrWhiteSpace($Project) -or !$Headers) {
 	throw 'ado-config.ps1 must provide Organization, Project, and authenticated Headers.'

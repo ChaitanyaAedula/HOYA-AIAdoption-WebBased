@@ -61,7 +61,7 @@ AILite/
 │   ├── src/                  API routes and libraries
 │   ├── prompts/              document-type prompts (lowercase file names)
 │   └── scripts/              PowerShell the backend runs for reports and analyzers
-│       ├── config/           ado-config.ps1 and one settings file per report (deployment, car-report, daily-status, test-report) (read first)
+├── config/           ado-settings.psd1 (Organization, Project) and one settings file per report (deployment, car-report, daily-status, test-report) (read first)
 │       ├── reports/          auto-deployment-note, auto-release-note, daily-status, car-report-helper, test-report
 │       ├── analyzers/        business-req-analyzer (+ prompt), defect-analyser
 │       └── stop-ports.js     frees the default ports when a service is stuck
@@ -348,6 +348,8 @@ files in `server/scripts/config/`.
 
 ### 6.1 `ado-config.ps1` — Azure DevOps sign-in
 
+Lives in `server/scripts/reports/`. The organization and project come from `server/scripts/config/ado-settings.psd1`.
+
 Sets `$Organization` and `$Project`, signs in with `Connect-AzAccount` (a sign-in window opens on the first
 run if you have no Azure session), and builds the authorization headers. Edit the two values if your
 organization or project differs. It contains no secrets: the token comes from your Azure sign-in.
@@ -557,7 +559,7 @@ Replace the script path for the others. Output goes to the same `output/` folder
 
 Any parameter in the table above that has a value in `deployment-settings.psd1` (or `-BranchPath` in
 `car-report-settings.psd1`, `daily-status-settings.psd1` or `test-report-settings.psd1` for those reports) takes the file's value unless
-you pass it. The scripts read `config\ado-config.ps1` and the settings files by relative path,
+you pass it. The scripts read `reports\ado-config.ps1` and the settings files by relative path,
 so run them from anywhere as long as the folder layout is intact.
 
 ### 8.2 The backend API

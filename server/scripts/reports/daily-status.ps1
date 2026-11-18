@@ -91,7 +91,7 @@ if ($SourceDataPath) {
     $sourceLabel = "Offline snapshot"
 }
 else {
-    . "$PSScriptRoot\..\config\ado-config.ps1"
+    . "$PSScriptRoot\ado-config.ps1"
     $baseUri = "https://dev.azure.com/$([uri]::EscapeDataString($Organization))/$([uri]::EscapeDataString($Project))/_apis/wit"
     Write-Host "Resolving the saved queries' ADO fields..."
     $fields = @( (Invoke-RestMethod -Uri "$baseUri/fields?api-version=7.1" -Headers $Headers -TimeoutSec 60).value )

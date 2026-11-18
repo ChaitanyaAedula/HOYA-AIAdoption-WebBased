@@ -38,7 +38,7 @@ $PbiSettings = $CarSettings.Pbi
 $FdsSettings = $CarSettings.FdsId
 
 Write-Host 'Loading Azure DevOps authentication...' -ForegroundColor Cyan
-. "$PSScriptRoot\..\config\ado-config.ps1"
+. "$PSScriptRoot\ado-config.ps1"
 
 $CarReportStage = 'validating Azure DevOps configuration and branch path'
 if ([string]::IsNullOrWhiteSpace($Organization) -or [string]::IsNullOrWhiteSpace($Project) -or !$Headers -or [string]::IsNullOrWhiteSpace($BranchPath)) {

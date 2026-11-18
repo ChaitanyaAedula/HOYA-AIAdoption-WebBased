@@ -452,7 +452,7 @@ function Invoke-BusinessRequirementAnalyzer {
     }
 
     Set-AnalyzerProgress 5 'Signing in to Azure DevOps'
-    . "$PSScriptRoot\..\config\ado-config.ps1"
+    . "$PSScriptRoot\..\reports\ado-config.ps1"
     if ([string]::IsNullOrWhiteSpace($Organization) -or [string]::IsNullOrWhiteSpace($Project) -or !$Headers) {
         throw 'ado-config.ps1 must provide the organization, project and authenticated headers.'
     }

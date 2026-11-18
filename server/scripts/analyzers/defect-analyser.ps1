@@ -929,7 +929,7 @@ if (!$SkipClassification) {
 # ============================================================
 Write-AnalyserProgress -Status 'Azure DevOps authentication (ado-config.ps1)' -Percent 2
 Write-Host 'Loading Azure DevOps authentication...' -ForegroundColor Cyan
-. "$PSScriptRoot\..\config\ado-config.ps1"
+. "$PSScriptRoot\..\reports\ado-config.ps1"
 if ([string]::IsNullOrWhiteSpace($Organization) -or [string]::IsNullOrWhiteSpace($Project) -or !$Headers) {
     throw 'ado-config.ps1 must provide Organization, Project and authenticated Headers.'
 }

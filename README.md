@@ -60,7 +60,8 @@ HOYA-AI-Adoption/
 │   ├── src/
 │   ├── prompts/         # document-type prompts
 │   └── scripts/         # PowerShell reports/analyzers
-│       ├── config/      # ado-config.ps1 + one settings .psd1 per report
+│       ├── config/      ado-settings.psd1 (organization and project) and one settings .psd1 per report
+│   └── reports/ado-config.ps1
 │       ├── reports/     # Deployment/Release notes, Daily Status, ...
 │       ├── analyzers/   # AI analyzer scripts
 │       └── stop-ports.js

@@ -7,14 +7,14 @@ pages in the sidebar via `pwsh.exe`.
 server/scripts/
 ├── reports/     auto-deployment-note, auto-release-note, daily-status, car-report-helper, test-report
 ├── analyzers/   business-req-analyzer (+ business-req-analyzer-prompt.md), defect-analyser
-├── config/      ado-config.ps1, deployment-settings.psd1, car-report-settings.psd1, daily-status-settings.psd1, test-report-settings.psd1
+├── config/      ado-settings.psd1 (organization and project) and one settings .psd1 per report; ado-config.ps1 is in reports/
 └── stop-ports.js
 output/          Generated files: output/reports, output/analyzers and output/projects (git-ignored)
 ```
 
 | File | Purpose |
 |---|---|
-| `config/ado-config.ps1` | Azure sign-in (`Connect-AzAccount`), `$Organization`, `$Project` and `$Headers`; dot-sourced by the report and analyzer scripts |
+| `reports/ado-config.ps1` | Azure sign-in (`Connect-AzAccount`) and `$Headers`; reads `$Organization` and `$Project` from `config/ado-settings.psd1`; dot-sourced by the report and analyzer scripts |
 | `config/deployment-settings.psd1` | Non-secret defaults (SharePoint site/list/columns, environments, time zones, titles, wording) read by `auto-deployment-note.ps1` and `auto-release-note.ps1`; command-line parameters override it |
 | `config/car-report-settings.psd1` | Settings for `car-report-helper.ps1` only: branch, which PBIs to link (type, excluded states, filter and wave fields, match field, fetched fields) and the FDS ID rules (aliases, special cases, ignored prefixes, fallback), each with its purpose written on its right. Change this file to reuse the report for another project. |
 | `config/daily-status-settings.psd1` | Settings for `daily-status.ps1` only: time zone, working week, FDS key marker, the three saved queries, the eight task title prefixes and the 14 custom field names, each with its purpose written on its right. Change this file to reuse the Daily Status page for another project. |

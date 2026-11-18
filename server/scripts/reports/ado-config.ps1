@@ -1,6 +1,8 @@
 
-$Organization = "hso-global"
-$Project = "HSO Global ERP"
+$adoSettingsPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\config\ado-settings.psd1'))
+$adoSettings = Import-PowerShellDataFile -LiteralPath $adoSettingsPath
+$Organization = $adoSettings.Organization
+$Project = $adoSettings.Project
 
 Import-Module Az.Accounts -ErrorAction Stop
 

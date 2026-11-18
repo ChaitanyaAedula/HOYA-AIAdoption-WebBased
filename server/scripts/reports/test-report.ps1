@@ -45,7 +45,7 @@ $BlockedStatuses = @(ConvertTo-StatusList $TestReportSettings.Statuses.Blocked)
 $NotApplicableStatuses = @(ConvertTo-StatusList $TestReportSettings.Statuses.NotApplicable)
 $ExecutedStatuses = @($PassedStatuses + $FailedStatuses + $BlockedStatuses + $NotApplicableStatuses + @(ConvertTo-StatusList $TestReportSettings.Statuses.OtherExecuted))
 
-. "$PSScriptRoot\..\config\ado-config.ps1"
+. "$PSScriptRoot\ado-config.ps1"
 
 
 # ============================================================
