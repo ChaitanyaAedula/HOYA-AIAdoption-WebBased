@@ -83,7 +83,7 @@ export interface AssembledPrompt {
   filename: string;
 }
 
-const REF_CHAR_CAP = 40_000;
+const REF_CHAR_CAP = 80_000;
 
 export function assemblePrompt(opts: AssembleOptions): AssembledPrompt {
   const docType = DOC_TYPE_BY_ID.get(opts.docType) ?? DOC_TYPES[0];
