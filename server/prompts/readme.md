@@ -5,7 +5,7 @@ are read on every generation; no rebuild is required after editing their content
 
 | Document Type | Prompt File |
 | --- | --- |
-| WRICEF Inventory Generator | WRICEF.md |
+| WRICEF Inventory Generator | wricef.md |
 | Functional Design Document Review | fdd-review.md |
 | Technical Design Document | tdd.md |
 | Technical Design Document Review | tdd-review.md |
@@ -14,7 +14,7 @@ are read on every generation; no rebuild is required after editing their content
 
 Use UTF-8 Markdown files with one `.md` extension, not `.md.md`. Match the exact
 file names above for compatibility with case-sensitive deployments.
-The generated WRICEF document is named `WRICEF.md`; other documents use PascalCase names (for example `TddReview.md`).
+Generated document names match their corresponding prompt filenames exactly.
 
 ## Precedence
 

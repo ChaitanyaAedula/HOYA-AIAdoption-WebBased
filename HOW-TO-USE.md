@@ -73,7 +73,7 @@ AILite/
     └── analyzers/            analyzer results
 ```
 
-Folders are listed as client, server, tools, output. Source files and folders under them are lowercase; the files the tool generates (reports, analyses and documents) use PascalCase names.
+Folders are listed as client, server, tools, output. Source files and folders under them are lowercase; generated reports and analyses use PascalCase names, while generated documents match their lowercase prompt filenames.
 
 ---
 
@@ -458,12 +458,12 @@ Open **http://localhost:5173**. The left menu has: **Dashboard**, **Daily Status
 
    | Type | Produces | File |
    |---|---|---|
-   | WRICEF Inventory Generator | Inventory of Workflows, Reports, Interfaces, Conversions, Enhancements and Forms | `WRICEF.md` |
-   | Functional Design Document Review | Evidence-based findings and recommendations | `FddReview.md` |
-   | Technical Design Document | The technical design | `Tdd.md` |
-   | Technical Design Document Review | Evidence-based findings and recommendations | `TddReview.md` |
-   | Technical Unit Test Case Document | Unit-level technical test cases with steps, expected results and assertions | `TutCase.md` |
-   | Functional Unit Test Case Document | Unit-level functional test cases with steps, expected results and assertions | `FutCase.md` |
+   | WRICEF Inventory Generator | Inventory of Workflows, Reports, Interfaces, Conversions, Enhancements and Forms | `wricef.md` |
+   | Functional Design Document Review | Evidence-based findings and recommendations | `fdd-review.md` |
+   | Technical Design Document | The technical design | `tdd.md` |
+   | Technical Design Document Review | Evidence-based findings and recommendations | `tdd-review.md` |
+   | Technical Unit Test Case Document | Unit-level technical test cases with steps, expected results and assertions | `tut-case.md` |
+   | Functional Unit Test Case Document | Unit-level functional test cases with steps, expected results and assertions | `fut-case.md` |
 
    Choose the **runner and model** (defaults to your saved provider).
 6. **Generate.** The terminal panel streams the document as it is written. When it finishes you see a token
@@ -623,7 +623,7 @@ automatically.
     {feature}\
       feature.json
       input\                  your uploaded reference files
-      Tdd.md                  generated documents (e.g. WRICEF.md, FutCase.md)
+      tdd.md                  generated documents (e.g. wricef.md, fut-case.md)
       .generations.json       run and token history
 
 output\                       git-ignored; holds the workspace above plus:

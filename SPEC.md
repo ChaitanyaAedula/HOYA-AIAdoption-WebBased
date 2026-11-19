@@ -134,18 +134,14 @@ interface DocType { id: string; label: string; filename: string; guidance: strin
 Registry (IDs are case-sensitive, filenames are what the generated file is called):
 | id | label | filename |
 |---|---|---|
-| WRICEF | WRICEF Inventory Generator | WRICEF.md |
-| fdd | Functional Design Document | fdd.md |
+| WRICEF | WRICEF Inventory Generator | wricef.md |
 | fdd-review | Functional Design Document Review | fdd-review.md |
 | tdd | Technical Design Document | tdd.md |
 | tdd-review | Technical Design Document Review | tdd-review.md |
-| ut-case | FUT/TUT Test Case Document | ut-case.md |
-| brd | Business Requirements Document | brd.md |
-| test-plan | Test Plan | test-plan.md |
+| tut-case | Technical Unit Test Case Document | tut-case.md |
+| fut-case | Functional Unit Test Case Document | fut-case.md |
 
-`guidance` is a short paragraph of section expectations per type. Review types ask for
-evidence-backed findings and recommendations; the WRICEF type inventories Workflows,
-Reports, Interfaces, Conversions, Enhancements, and Forms without inventing unknown details.
+`guidance` is loaded from the matching file in `server/prompts` on each generation.
 
 `GET /api/doc-types` → `{ docTypes: { id, label, filename }[] }` (guidance NOT sent to client).
 

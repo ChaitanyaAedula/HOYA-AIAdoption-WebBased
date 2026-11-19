@@ -444,7 +444,7 @@ function Invoke-BusinessRequirementAnalyzer {
     }
 
     $promptPath = Join-Path $PSScriptRoot 'business-req-analyzer-prompt.md'
-    $wricefPath = Join-Path $PSScriptRoot '..\..\prompts\WRICEF.md'
+    $wricefPath = Join-Path $PSScriptRoot '..\..\prompts\wricef.md'
     $prompt = Get-Content -LiteralPath $promptPath -Raw -Encoding UTF8
     $wricef = Get-Content -LiteralPath $wricefPath -Raw -Encoding UTF8
     if ([string]::IsNullOrWhiteSpace($prompt) -or [string]::IsNullOrWhiteSpace($wricef)) {

@@ -107,7 +107,7 @@ is never re-described or re-rated as a customization.
 
 ## Complexity Assessment
 
-Using `server/prompts/WRICEF.md` as the authoritative complexity reference,
+Using `server/prompts/wricef.md` as the authoritative complexity reference,
 rate every piece named in Customization Required above — the Option 1
 remainder (if Partially Required) and the Option 2 full alternative —
 against each type's specific per-type criteria (field counts,
