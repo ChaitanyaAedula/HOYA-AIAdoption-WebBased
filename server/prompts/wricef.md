@@ -1,5 +1,5 @@
 # Prompt: FDS → D365 F&O Technical Object Identification
-**Version: 9.0**
+**Version: 9.1**
 
 ## Instructions to AI
 
@@ -524,17 +524,19 @@ Attach or paste the FDS Word document content here.
 
 Complete all four phases (Section Scan → Type Validation → Merge/Split Discipline → Pre-Output Revalidation) before producing output.
 
-### Output format — Excel-pasteable TSV
+### Output format — Markdown Table
 
-Produce the output as **tab-separated values (TSV)** so it can be pasted directly into Excel, Outlook, or any mail client and land in a clean table. Do **not** use markdown table syntax (no `|` pipe characters, no `---` separator rows).
+Produce Output 1 as a **standard markdown table** so it renders as a proper table in the chat window. A rendered table can be copied straight into Excel, Outlook, or any mail client and lands as clean rows and columns.
 
-Output exactly one header row followed by the data rows, with each column separated by a **tab character (`\t`)**:
+- Use pipe characters (`|`) and a `|---|---|---|---|---|` header separator row.
+- Do **not** wrap the table in a code block (no triple backticks) — a code block shows raw text instead of a rendered table.
+- Output exactly one header row followed by the data rows, using this header:
 
-```
-WRICEF Type	Complexity	Qty	Requirement	Justification
-```
+| WRICEF Type | Complexity | Qty | Requirement | Justification |
+|---|---|---|---|---|
 
-Each data row follows the same five-column, tab-separated structure. Do not add any blank lines between rows. Do not add any leading or trailing pipes. Do not wrap any cell value in quotes unless the value itself contains a tab character (in which case replace the tab with a space instead).
+- Each data row follows the same five-column structure. Do not add blank lines between rows.
+- If a cell value contains a pipe character (`|`), replace it with `/` so the column structure is not broken.
 
 **Column definitions:**
 - **WRICEF Type** — one of the six types, with Extension rows always qualified by sub-type in parentheses: `Extension (New Form)`, `Extension (Form Extension)`, `Extension (Business Logic)`. Sub-types representing data dictionary objects (`Extension (New Table)`, `Extension (Table Extension)`, `Extension (New EDT/Enum)`, `Extension (EDT/Enum Extension)`) must never appear as standalone rows — they are always absorbed into their parent object row per Rules 1–4.
@@ -543,15 +545,15 @@ Each data row follows the same five-column, tab-separated structure. Do not add 
 - **Requirement** — driving FDS section/rule reference, in a few words
 - **Justification** — what it does, in a few words / one short line; where objects have been absorbed, briefly note what was absorbed; for Operational Report and Business Document rows, note the applicable case (e.g. `Case 4 — greenfield, 18 fields → M`); for GER objects note Case 5 or Case 6 with the three dimension scores (e.g. `Case 5 — new GER, 14 fields / 3 DS / 6 transforms → M`); append any `[Constitution Risk]`, `[BP Risk]`, `[BP Suppression required]`, or `[SEC Gap]` flags inline
 
-**Example of correct TSV output (copy–paste ready):**
-```
-WRICEF Type	Complexity	Qty	Requirement	Justification
-Extension (New Form)	C	1	§3.1 — MRN form	Header/lines layout; absorbs HSOMRNTable + HSOMRNLine + MRNStatus enum → 2 new tables, 2 DS = C
-Operational Report	M	1	§5.2 — Inventory on-hand	Case 4 greenfield, 8 fields → S uplifted to M; absorbs HSOOnHandTmp + filter EDT
-Integration	M	2	§6.1 — Outbound interfaces	Simple 1:1 mapping; staging table + retry required → M per INT resilience NFR
-```
+**Example of correct Output 1 (rendered markdown table, no code block):**
 
-After the TSV block, append the summary on a **plain text line** (no tabs, no pipes):
+| WRICEF Type | Complexity | Qty | Requirement | Justification |
+|---|---|---|---|---|
+| Extension (New Form) | C | 1 | §3.1 — MRN form | Header/lines layout; absorbs HSOMRNTable + HSOMRNLine + MRNStatus enum → 2 new tables, 2 DS = C |
+| Operational Report | M | 1 | §5.2 — Inventory on-hand | Case 4 greenfield, 8 fields → S uplifted to M; absorbs HSOOnHandTmp + filter EDT |
+| Integration | M | 2 | §6.1 — Outbound interfaces | Simple 1:1 mapping; staging table + retry required → M per INT resilience NFR |
+
+After the table, append the summary on a **plain text line** (outside the table):
 `WRICEF summary: Extension=n | Integration=n | Business Document=n | Data Entity=n | Operational Report=n | Workflow=n | Total=n`
 
 Where each count is the **sum of Qty values** across all rows for that type.
@@ -567,9 +569,8 @@ Immediately after Output 1 (the main object table, WRICEF summary line, and any 
 
 This table cross-tabulates **WRICEF Type** (rows) against **complexity tier** (columns), with each cell holding the count of objects (sum of Qty) for that type/complexity combination, plus a Total column and a Total row.
 
-Output using standard markdown table syntax (pipe characters and a `---` header separator row) — unlike Output 1, which is TSV:
+Output using the same standard markdown table syntax as Output 1 (pipe characters and a `---` header separator row), rendered directly — not inside a code block:
 
-```
 | WRICEF Type | 1. Very Simple | 2. Simple | 3. Medium | 4. Complex | 5. Very Complex | Total |
 |---|---|---|---|---|---|---|
 | Business Document | <count> | <count> | <count> | <count> | <count> | <row total> |
@@ -579,7 +580,6 @@ Output using standard markdown table syntax (pipe characters and a `---` header 
 | Operational Report | <count> | <count> | <count> | <count> | <count> | <row total> |
 | Workflow | <count> | <count> | <count> | <count> | <count> | <row total> |
 | **Total** | <col total> | <col total> | <col total> | <col total> | <col total> | <grand total> |
-```
 
 **Rules:**
 - Always list WRICEF types in this fixed row order: Business Document, Data Entity, Extension, Integration, Operational Report, Workflow — followed by a bold **Total** row.
@@ -589,8 +589,8 @@ Output using standard markdown table syntax (pipe characters and a `---` header 
 - Each type row's Total cell must equal the sum of its five complexity cells, and must also equal that type's count in the WRICEF summary line from Output 1.
 - The **Total** row must equal the column sums of all type rows above it, and its Total cell must equal the grand Total in the WRICEF summary line from Output 1.
 
-**Example of correct Output 2 (copy–paste ready):**
-```
+**Example of correct Output 2 (rendered markdown table, no code block):**
+
 | WRICEF Type | 1. Very Simple | 2. Simple | 3. Medium | 4. Complex | 5. Very Complex | Total |
 |---|---|---|---|---|---|---|
 | Business Document | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -600,4 +600,3 @@ Output using standard markdown table syntax (pipe characters and a `---` header 
 | Operational Report | 0 | 0 | 0 | 0 | 0 | 0 |
 | Workflow | 0 | 0 | 1 | 0 | 0 | 1 |
 | **Total** | 0 | 0 | 2 | 1 | 0 | 3 |
-```
