@@ -134,7 +134,7 @@ interface DocType { id: string; label: string; filename: string; guidance: strin
 Registry (IDs are case-sensitive, filenames are what the generated file is called):
 | id | label | filename |
 |---|---|---|
-| WRICEF | WRICEF Inventory Generator | wricef.md |
+| WRICEF | WRICEF Inventory Generator | WRICEF.md |
 | fdd | Functional Design Document | fdd.md |
 | fdd-review | Functional Design Document Review | fdd-review.md |
 | tdd | Technical Design Document | tdd.md |

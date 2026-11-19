@@ -458,7 +458,7 @@ Open **http://localhost:5173**. The left menu has: **Dashboard**, **Daily Status
 
    | Type | Produces | File |
    |---|---|---|
-   | WRICEF Inventory Generator | Inventory of Workflows, Reports, Interfaces, Conversions, Enhancements and Forms | `Wricef.md` |
+   | WRICEF Inventory Generator | Inventory of Workflows, Reports, Interfaces, Conversions, Enhancements and Forms | `WRICEF.md` |
    | Functional Design Document Review | Evidence-based findings and recommendations | `FddReview.md` |
    | Technical Design Document | The technical design | `Tdd.md` |
    | Technical Design Document Review | Evidence-based findings and recommendations | `TddReview.md` |
@@ -623,7 +623,7 @@ automatically.
     {feature}\
       feature.json
       input\                  your uploaded reference files
-      Tdd.md                  generated documents (PascalCase names, e.g. Wricef.md, FutCase.md)
+      Tdd.md                  generated documents (e.g. WRICEF.md, FutCase.md)
       .generations.json       run and token history
 
 output\                       git-ignored; holds the workspace above plus:

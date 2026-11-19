@@ -198,7 +198,7 @@ which directs the model to:
    exists at all.
 5. For Complexity, rate every piece named in Customization Required (the
    Option 1 remainder, if any, and the Option 2 full alternative) against
-   the type-specific criteria, floors and uplifts in `server\prompts\wricef.md`,
+   the type-specific criteria, floors and uplifts in `server\prompts\WRICEF.md`,
    presenting the two routes as separate paragraphs (without the Option 1/2
    labels) and stating a definite tier for each rather than defaulting to
    "Undetermined". It then renders a **WRICEF Objects by Complexity** table

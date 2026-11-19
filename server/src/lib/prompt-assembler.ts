@@ -25,8 +25,8 @@ export const DOC_TYPES: DocType[] = [
   {
     id: "WRICEF",
     label: "WRICEF Inventory Generator",
-    filename: "Wricef.md",
-    get guidance() { return loadDocumentPrompt("wricef.md"); },
+    filename: "WRICEF.md",
+    get guidance() { return loadDocumentPrompt("WRICEF.md"); },
   },
   {
     id: "fdd-review",
