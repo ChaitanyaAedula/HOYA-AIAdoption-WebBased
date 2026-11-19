@@ -1,12 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 export function Layout() {
   const navigate = useNavigate();
   const location = useLocation();
   const isStatusPage = location.pathname === "/status";
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [serverOk, setServerOk] = useState<boolean | null>(null);
+
+  useLayoutEffect(() => {
+    if (isStatusPage) setSidebarCollapsed(false);
+  }, [isStatusPage]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;

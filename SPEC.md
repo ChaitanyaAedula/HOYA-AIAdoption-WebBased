@@ -429,12 +429,13 @@ and `wsHeaders()` that injects `X-Projects-Root` from `localStorage["afd:project
 
 ---
 
-## 13. Design tokens (`styles/app.css`, single file, dark-first)
+## 13. Design tokens (`styles/app.css`, single file, classic light by default)
 
 ```css
 :root{
-  --bg:#0f0f11; --panel:#1a1a1f; --panel-2:#15151a; --border:#2a2a35;
-  --text:#e8e8f0; --muted:#6b6b80; --accent:#6366f1; --accent-hover:#4f52e0;
+  --bg:#e8edf1; --panel:#fff; --panel-2:#b8c4ce; --border:#c7d0d8;
+  --text:#000; --muted:#000; --accent:#356d88; --accent-hover:#2b5b72;
+  --accent-text:#fff;
   --success:#22c55e; --warning:#f59e0b; --error:#ef4444;
   --font-ui:"Inter",system-ui,sans-serif; --font-mono:"JetBrains Mono",ui-monospace,monospace;
   --radius:10px;
@@ -442,6 +443,8 @@ and `wsHeaders()` that injects `X-Projects-Root` from `localStorage["afd:project
 ```
 No inline styles, no CSS modules — all classes in `app.css`. Clean, modern, generous spacing,
 card surfaces `--panel`, primary buttons `--accent`. Terminal panel uses `--font-mono`.
+Settings → Appearance changes the theme immediately and stores the selected palette in browser local storage.
+Additional light and dark palettes override these color tokens using `data-theme` on the document root.
 
 ---
 

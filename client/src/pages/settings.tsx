@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
 import { api, type ConnectionsInfo } from "../api/client";
+import { isTheme, themes, type Theme } from "../theme";
 
-export function Settings() {
+interface Props {
+  theme: Theme;
+  onThemeChange: (theme: Theme) => void;
+  themeError: string | null;
+}
+
+export function Settings({ theme, onThemeChange, themeError }: Props) {
   const [connections, setConnections] = useState<ConnectionsInfo>({});
 
   useEffect(() => {
@@ -17,6 +24,27 @@ export function Settings() {
         <div>
           <h1 className="page-title">Settings</h1>
           <p className="page-subtitle">Manage local configuration for this node.</p>
+        </div>
+      </div>
+
+      <div className="card">
+        <h2 className="section-title">Appearance</h2>
+        <div className="form-group">
+          <label className="form-label" htmlFor="theme">Theme</label>
+          <select
+            id="theme"
+            className="input"
+            value={theme}
+            onChange={(event) => {
+              if (isTheme(event.target.value)) onThemeChange(event.target.value);
+            }}
+          >
+            {themes.map((option) => (
+              <option key={option.id} value={option.id}>{option.label}</option>
+            ))}
+          </select>
+          <p className="hint">Changes apply immediately and are saved in this browser.</p>
+          {themeError && <p className="alert alert--error" role="alert">{themeError}</p>}
         </div>
       </div>
 

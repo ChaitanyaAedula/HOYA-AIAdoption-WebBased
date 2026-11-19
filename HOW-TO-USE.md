@@ -484,7 +484,8 @@ Open **http://localhost:5173**. The left menu has: **Dashboard**, **Daily Status
    combine with OR; different fields and the search combine with AND. **Clear selection** clears only the
    current field.
 3. **Hide filters** folds the controls away; **Expand worksheet** uses the whole content area (exit with
-   **Exit expanded view** or Esc). The sidebar starts collapsed on this page; use the arrow at the top left.
+   **Exit expanded view** or Esc). The sidebar stays open when you enter this page; use the arrow at the top
+   left to collapse or reopen it.
 4. A failed or stopped refresh keeps the previous data. No Excel or ImportExcel is needed for this page.
 
 ### 7.3 Reports
@@ -528,6 +529,9 @@ Excel's *Data > Get Data > From File > From Markdown*.
 ### 7.5 LLM Settings and Settings
 
 - **LLM Settings** — choose and test the AI provider (section 5).
+- **Settings → Appearance → Theme** — choose the current classic light theme or another light or dark palette.
+  Dark options include the original Dark-first, Teal, Ocean Blue, Emerald, Warm Amber and Rose. The app updates immediately and
+  remembers your choice in this browser.
 - **Settings** — the **Projects folder** (the workspace for generated documents; leave blank for the server
   default, or use **Use default**), stored per browser and sent with each request; and the read-only
   **Connected systems** panel.

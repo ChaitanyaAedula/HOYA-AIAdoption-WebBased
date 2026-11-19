@@ -1,22 +1,75 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-  HOYA-AI-Adoption — single stylesheet. Dark-first. Design tokens per SPEC §13.
+  HOYA-AI-Adoption — single stylesheet. Theme tokens per SPEC §13.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 :root {
-  --bg: #0f0f11;
-  --panel: #1a1a1f;
-  --panel-2: #15151a;
-  --border: #2a2a35;
-  --text: #e8e8f0;
-  --muted: #6b6b80;
-  --accent: #6366f1;
-  --accent-hover: #4f52e0;
+  --bg: #e8edf1;
+  --panel: #ffffff;
+  --panel-2: #b8c4ce;
+  --border: #c7d0d8;
+  --text: #000000;
+  --muted: #000000;
+  --accent: #356d88;
+  --accent-hover: #2b5b72;
+  --accent-text: #ffffff;
   --success: #22c55e;
   --warning: #f59e0b;
   --error: #ef4444;
   --font-ui: "Inter", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
   --radius: 10px;
+}
+
+:root[data-theme="sky-blue"] {
+  --bg: #e9f2f7; --panel: #f4f8fa; --panel-2: #dfebf1; --border: #cadce5;
+  --text: #344a58; --muted: #344a58; --accent: #356d88; --accent-hover: #2b5b72;
+}
+:root[data-theme="lavender"] {
+  --bg: #f0ecf8; --panel: #f8f6fc; --panel-2: #e6e0f1; --border: #d8d0e8;
+  --text: #3d3552; --muted: #3d3552; --accent: #6551b5; --accent-hover: #503c9f;
+}
+:root[data-theme="sage"] {
+  --bg: #eaf2ec; --panel: #f4f8f4; --panel-2: #dae9dd; --border: #c3d6c7;
+  --text: #243d2d; --muted: #243d2d; --accent: #357344; --accent-hover: #285d35;
+}
+:root[data-theme="peach"] {
+  --bg: #f6ede5; --panel: #fbf5ef; --panel-2: #eeddd0; --border: #dfc9b9;
+  --text: #493529; --muted: #493529; --accent: #a44f2c; --accent-hover: #853d20;
+}
+:root[data-theme="dark-first"] {
+  --bg: #0f0f11; --panel: #1a1a1f; --panel-2: #15151a; --border: #2a2a35;
+  --text: #e8e8f0; --muted: #6b6b80; --accent: #6366f1; --accent-hover: #4f52e0;
+  --accent-text: #ffffff;
+}
+:root[data-theme="dark"] {
+  --bg: #0f0f11; --panel: #1a1a1f; --panel-2: #15151a; --border: #454552;
+  --text: #e8e8f0; --muted: #c3c3d0; --accent: #a5a7ff; --accent-hover: #bdbfff;
+  --accent-text: #11111b;
+}
+:root[data-theme="dark-teal"] {
+  --bg: #0b1112; --panel: #121d1f; --panel-2: #0e1719; --border: #365153;
+  --text: #e7f2f1; --muted: #b8d1cf; --accent: #5eead4; --accent-hover: #99f6e4;
+  --accent-text: #08201c;
+}
+:root[data-theme="dark-ocean"] {
+  --bg: #0b1020; --panel: #141b2d; --panel-2: #101728; --border: #354562;
+  --text: #e8edf7; --muted: #c1cce0; --accent: #93c5fd; --accent-hover: #bfdbfe;
+  --accent-text: #0b1c34;
+}
+:root[data-theme="dark-emerald"] {
+  --bg: #0c1310; --panel: #17211a; --panel-2: #111a14; --border: #36523c;
+  --text: #e8f2ea; --muted: #c1d5c5; --accent: #86efac; --accent-hover: #bbf7d0;
+  --accent-text: #0c2615;
+}
+:root[data-theme="dark-amber"] {
+  --bg: #15110b; --panel: #211a10; --panel-2: #19140c; --border: #57432a;
+  --text: #f4ebdd; --muted: #dfcdb2; --accent: #fcd34d; --accent-hover: #fde68a;
+  --accent-text: #302006;
+}
+:root[data-theme="dark-rose"] {
+  --bg: #160f14; --panel: #22151d; --panel-2: #1b1118; --border: #573344;
+  --text: #f6e8ef; --muted: #ddc0cf; --accent: #f9a8d4; --accent-hover: #fbcfe8;
+  --accent-text: #30101f;
 }
 
 .page.status-page { max-width: none; min-height: 0; flex: 1; gap: 8px; }
@@ -524,7 +577,7 @@ textarea.input {
 }
 .btn-primary {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-text);
 }
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
@@ -548,7 +601,7 @@ textarea.input {
 }
 .btn-danger {
   background: var(--error);
-  color: #fff;
+  color: var(--accent-text);
 }
 .btn-danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--error) 85%, #000);
@@ -808,7 +861,7 @@ textarea.input {
 /* ── Terminal / stream output ─────────────────────────────────────────────── */
 
 .terminal {
-  background: #0a0a0c;
+  background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
@@ -860,7 +913,7 @@ textarea.input {
   color: var(--error);
 }
 .terminal-line--info {
-  color: #7aa2f7;
+  color: var(--accent);
 }
 .terminal-line--usage {
   color: var(--accent);
@@ -1067,7 +1120,7 @@ textarea.input {
 }
 .toggle-btn--active {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-text);
 }
 
 /* ── Markdown rendering ───────────────────────────────────────────────────── */
