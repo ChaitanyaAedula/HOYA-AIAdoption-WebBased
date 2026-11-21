@@ -328,30 +328,23 @@ function Select-AdoPipelineAndRuns {
 	$combo.ItemsSource = @($Definitions | ForEach-Object { [PSCustomObject]@{ Label = "$($_.name) (ID $($_.id))"; Definition = $_ } })
 	$grid.ItemsSource = @()
 
+	# WPF event handlers (even closures) can run in a scope that cannot see this script's functions,
+	# depending on how the script was launched. Handlers therefore only record intent in $State and
+	# end the dispatcher frame; the run lookup below executes here, in the function's own scope.
+	$State = @{ Frame = (New-Object System.Windows.Threading.DispatcherFrame); Pending = $false; Accepted = $false; Done = $false }
+
 	# The run list is intentionally empty until a pipeline is chosen; runs always belong to exactly
 	# one pipeline, so showing a mixed or stale list before that choice would be misleading.
 	$combo.Add_SelectionChanged({
 		$grid.ItemsSource = @()
-		$Pipeline = $(if ($combo.SelectedItem) { $combo.SelectedItem.Definition } else { $null })
-		if (!$Pipeline) {
+		if ($combo.SelectedItem) {
+			$runsCaption.Text = "Loading successful runs for '$($combo.SelectedItem.Definition.name)'..."
+			$State.Pending = $true
+		}
+		else {
 			$runsCaption.Text = "Successful runs (required) — select a pipeline above to list its last $RunLookupCount successful runs."
-			return
 		}
-		$runsCaption.Text = "Loading successful runs for '$($Pipeline.name)'..."
-		try {
-			$Builds = @(Get-AdoPipelineBuilds -BaseUrl $BaseUrl -Headers $Headers -PipelineId $Pipeline.id -RunCount $RunLookupCount)
-			$Runs = @(Get-LatestPipelineRuns -Builds $Builds -RunCount $RunLookupCount -TimeZone $TimeZone)
-		}
-		catch {
-			$runsCaption.Text = "Failed to load runs for '$($Pipeline.name)': $($_.Exception.Message)"
-			return
-		}
-		$Rows = @($Runs | ForEach-Object {
-			[PSCustomObject]@{ Selected = $false; BuildNumber = $_.BuildNumber; LastRun = $_.LastRun; Branch = $_.Branch; RequestedBy = $_.RequestedBy; Run = $_ }
-		})
-		$grid.ItemsSource = $Rows
-		if ($Rows.Count -eq 0) { $runsCaption.Text = "No successful runs were found for '$($Pipeline.name)'." }
-		else { $runsCaption.Text = "Successful runs (required) — select one or more for '$($Pipeline.name)' (last $($Rows.Count) shown)." }
+		$State.Frame.Continue = $false
 	}.GetNewClosure())
 
 	$button.Add_Click({
@@ -365,13 +358,52 @@ function Select-AdoPipelineAndRuns {
 			[Windows.MessageBox]::Show($window, 'Select at least one successful run before generating the report.', 'Run selection required', 'OK', 'Warning') | Out-Null
 			return
 		}
-		$window.DialogResult = $true
+		$State.Accepted = $true
+		$window.Close()
 	}.GetNewClosure())
+	$window.Add_Closed({
+		$State.Done = $true
+		$State.Frame.Continue = $false
+	}.GetNewClosure())
+	$window.FindName('CancelButton').Add_Click({ $window.Close() }.GetNewClosure())
+	$window.Add_PreviewKeyDown({ if ($_.Key -eq 'Escape') { $window.Close() } }.GetNewClosure())
 	# Spawned from a background Node process, this window can otherwise open behind other windows
 	# without focus, looking "hung" even though it is just waiting for input the user cannot see.
 	$window.Add_Loaded({ $window.Activate() }.GetNewClosure())
 
-	if ($window.ShowDialog() -ne $true) { return $null }
+	$window.Show()
+	while (!$State.Done) {
+		$State.Frame = New-Object System.Windows.Threading.DispatcherFrame
+		[System.Windows.Threading.Dispatcher]::PushFrame($State.Frame)
+		if (!$State.Pending -or $State.Done) { continue }
+		$State.Pending = $false
+		$Pipeline = $combo.SelectedItem.Definition
+		# Let the "Loading..." caption paint before the blocking REST calls.
+		$window.Dispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::Render)
+		try {
+			# Self-heal for hosts (e.g. an editor's integrated console) where the script's own functions are not visible here.
+			foreach ($HelperName in 'ConvertTo-PipelineTimestamp', 'Get-AdoPipelineBuilds', 'Get-LatestPipelineRuns') {
+				if (Get-Command $HelperName -CommandType Function -ErrorAction SilentlyContinue) { continue }
+				$HelperAst = [System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$null, [ref]$null)
+				$HelperDefinition = $HelperAst.Find({ param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq $HelperName }, $true)
+				if (!$HelperDefinition) { throw "Function '$HelperName' is not defined in $PSCommandPath." }
+				. ([scriptblock]::Create($HelperDefinition.Extent.Text))
+			}
+			$Builds = @(Get-AdoPipelineBuilds -BaseUrl $BaseUrl -Headers $Headers -PipelineId $Pipeline.id -RunCount $RunLookupCount)
+			$Runs = @(Get-LatestPipelineRuns -Builds $Builds -RunCount $RunLookupCount -TimeZone $TimeZone)
+		}
+		catch {
+			$runsCaption.Text = "Failed to load runs for '$($Pipeline.name)': $($_.Exception.Message) [script: $PSCommandPath; PowerShell $($PSVersionTable.PSVersion) $($Host.Name)]"
+			continue
+		}
+		$Rows = @($Runs | ForEach-Object {
+			[PSCustomObject]@{ Selected = $false; BuildNumber = $_.BuildNumber; LastRun = $_.LastRun; Branch = $_.Branch; RequestedBy = $_.RequestedBy; Run = $_ }
+		})
+		$grid.ItemsSource = $Rows
+		if ($Rows.Count -eq 0) { $runsCaption.Text = "No successful runs were found for '$($Pipeline.name)'." }
+		else { $runsCaption.Text = "Successful runs (required) — select one or more for '$($Pipeline.name)' (last $($Rows.Count) shown)." }
+	}
+	if (!$State.Accepted) { return $null }
 	$SelectedPipeline = $combo.SelectedItem.Definition
 	$SelectedRuns = @(@($grid.ItemsSource) | Where-Object Selected | ForEach-Object { $_.Run })
 	return [PSCustomObject]@{ Pipeline = $SelectedPipeline; Runs = $SelectedRuns }
