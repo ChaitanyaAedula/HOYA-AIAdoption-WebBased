@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { api, type ReportInfo } from "../api/client";
 import { StreamOutput, type StreamLine } from "../components/stream-output";
 
@@ -9,6 +10,7 @@ interface ReportFile {
 }
 
 export function Reports() {
+  const navigate = useNavigate();
   const [reports, setReports] = useState<ReportInfo[]>([]);
   const [files, setFiles] = useState<ReportFile[]>([]);
   const [scriptsDir, setScriptsDir] = useState("");
@@ -124,6 +126,15 @@ export function Reports() {
             )}
           </div>
         ))}
+        <div className="card report-card">
+          <h2 className="section-title">Deployment Status</h2>
+          <p className="hint report-card-description">
+            Track Dev changesets and their linked work items through Main and SIT, and find what is pending deployment.
+          </p>
+          <button className="btn btn-primary" onClick={() => navigate("/deployment-status")}>
+            Open
+          </button>
+        </div>
       </div>
 
       <div className="analyzer-output-row">

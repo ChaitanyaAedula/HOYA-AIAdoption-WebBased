@@ -11,50 +11,59 @@ export const reportsRouter = Router();
 // Drop the ADO PowerShell scripts here. They write their output to <app root>/output/reports.
 const SCRIPTS_DIR = join(APP_ROOT, "server", "scripts", "reports");
 const REPORTS_DIR = join(APP_ROOT, "output", "reports");
-let statusRun: RunDescriptor | undefined;
 
-reportsRouter.get("/status", async (_req, res, next) => {
-  try {
-    let report: unknown = null;
+// A snapshot report: a script writes <file> as JSON; the page reads it and can trigger a refresh run.
+function registerSnapshotReport(opts: { path: string; file: string; script: string; sheets: number; label: string }) {
+  let latestRun: RunDescriptor | undefined;
+
+  reportsRouter.get(opts.path, async (_req, res, next) => {
     try {
-      report = JSON.parse(await fs.readFile(join(REPORTS_DIR, "DailyStatus.json"), "utf8"));
-      if (!report || typeof report !== "object" || !("schemaVersion" in report) || report.schemaVersion !== 1
-        || !("sheets" in report) || !Array.isArray(report.sheets) || report.sheets.length !== 4) {
-        throw new Error("Invalid Daily Status snapshot. Refresh to regenerate it.");
+      let report: unknown = null;
+      try {
+        report = JSON.parse((await fs.readFile(join(REPORTS_DIR, opts.file), "utf8")).replace(/^\uFEFF/, ""));
+        if (!report || typeof report !== "object" || !("schemaVersion" in report) || report.schemaVersion !== 1
+          || !("sheets" in report) || !Array.isArray(report.sheets) || report.sheets.length !== opts.sheets) {
+          throw new Error(`Invalid ${opts.label} snapshot. Refresh to regenerate it.`);
+        }
+      } catch (err) {
+        if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) throw err;
       }
-    } catch (err) {
-      if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) throw err;
-    }
-    res.setHeader("Cache-Control", "no-store");
-    res.json({
-      report,
-      run: statusRun ? {
-        runId: statusRun.runId,
-        startedAt: statusRun.startedAt,
-        endedAt: statusRun.endedAt ?? null,
-        exitCode: statusRun.exitCode ?? null,
-        lines: statusRun.buffer.filter((event) => event.data).slice(-12).map((event) => ({
-          kind: event.kind, text: event.data,
-        })),
-      } : null,
-    });
-  } catch (err) { next(err); }
-});
+      res.setHeader("Cache-Control", "no-store");
+      res.json({
+        report,
+        run: latestRun ? {
+          runId: latestRun.runId,
+          startedAt: latestRun.startedAt,
+          endedAt: latestRun.endedAt ?? null,
+          exitCode: latestRun.exitCode ?? null,
+          lines: latestRun.buffer.filter((event) => event.data).slice(-12).map((event) => ({
+            kind: event.kind, text: event.data,
+          })),
+        } : null,
+      });
+    } catch (err) { next(err); }
+  });
 
-reportsRouter.post("/status/refresh", (_req, res, next) => {
-  try {
-    if (statusRun && !statusRun.endedAt) {
-      res.status(409).json({ error: "A status refresh is already running. Its progress is shown on the Status page." });
-      return;
-    }
-    const scriptPath = join(SCRIPTS_DIR, "daily-status.ps1");
-    if (!isFile(scriptPath)) {
-      res.status(404).json({ error: "daily-status.ps1 is missing." });
-      return;
-    }
-    statusRun = startScriptRun({ scriptPath, cwd: SCRIPTS_DIR });
-    res.json({ runId: statusRun.runId, startedAt: statusRun.startedAt });
-  } catch (err) { next(err); }
+  reportsRouter.post(`${opts.path}/refresh`, (_req, res, next) => {
+    try {
+      if (latestRun && !latestRun.endedAt) {
+        res.status(409).json({ error: `A ${opts.label} refresh is already running. Its progress is shown on the page.` });
+        return;
+      }
+      const scriptPath = join(SCRIPTS_DIR, opts.script);
+      if (!isFile(scriptPath)) {
+        res.status(404).json({ error: `${opts.script} is missing.` });
+        return;
+      }
+      latestRun = startScriptRun({ scriptPath, cwd: SCRIPTS_DIR });
+      res.json({ runId: latestRun.runId, startedAt: latestRun.startedAt });
+    } catch (err) { next(err); }
+  });
+}
+
+registerSnapshotReport({ path: "/status", file: "DailyStatus.json", script: "daily-status.ps1", sheets: 4, label: "Daily Status" });
+registerSnapshotReport({
+  path: "/deployment-status", file: "DeploymentStatus.json", script: "deployment-status.ps1", sheets: 1, label: "Deployment Status",
 });
 
 interface ReportDef {

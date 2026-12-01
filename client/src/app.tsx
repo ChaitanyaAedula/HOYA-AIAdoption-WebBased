@@ -8,7 +8,7 @@ import { LLMSetup } from "./pages/llm-setup";
 import { Settings } from "./pages/settings";
 import { Reports } from "./pages/reports";
 import { Analyzers } from "./pages/analyzers";
-import { Status } from "./pages/status";
+import { DeploymentStatus, Status } from "./pages/status";
 import { isTheme, themeStorageKey, type Theme } from "./theme";
 
 export function App() {
@@ -51,6 +51,7 @@ export function App() {
           <Route path="/analyzers" element={<Analyzers />} />
           <Route path="/reports" element={<Reports />} />
           <Route path="/status" element={<Status />} />
+          <Route path="/deployment-status" element={<DeploymentStatus />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

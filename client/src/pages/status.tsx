@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type StatusColumn, type StatusResponse } from "../api/client";
 
 type ValueFilter = "all" | string[];
-type TextFilterOperator = "contains" | "doesNotContain" | "beginsWith" | "doesNotBeginWith" | "endsWith" | "doesNotEndWith" | "equals" | "doesNotEqual";
-type TextFilter = { operator: TextFilterOperator; value: string };
+type TextFilterOperator = "contains" | "doesNotContain" | "beginsWith" | "doesNotBeginWith" | "endsWith" | "doesNotEndWith" | "equals" | "doesNotEqual"
+  | "lessThan" | "onOrBefore" | "greaterThan" | "onOrAfter" | "equalTo" | "between" | "isEmpty" | "isNotEmpty"
+  | "last7Days" | "last30Days" | "thisWeek" | "thisMonth";
+type TextFilter = { operator: TextFilterOperator; value: string; value2?: string };
 
 const textFilterOperators: Array<{ value: TextFilterOperator; label: string }> = [
   { value: "contains", label: "Contains" },
@@ -15,6 +17,42 @@ const textFilterOperators: Array<{ value: TextFilterOperator; label: string }> =
   { value: "equals", label: "Equals" },
   { value: "doesNotEqual", label: "Does not equal" },
 ];
+const dateFilterOperators: Array<{ value: TextFilterOperator; label: string }> = [
+  { value: "lessThan", label: "Less than" },
+  { value: "onOrBefore", label: "On or before" },
+  { value: "greaterThan", label: "Greater than" },
+  { value: "onOrAfter", label: "On or after" },
+  { value: "equalTo", label: "Equal to" },
+  { value: "between", label: "Between" },
+  { value: "isEmpty", label: "Is empty" },
+  { value: "isNotEmpty", label: "Is not empty" },
+  { value: "last7Days", label: "Last 7 days" },
+  { value: "last30Days", label: "Last 30 days" },
+  { value: "thisWeek", label: "This week" },
+  { value: "thisMonth", label: "This month" },
+];
+const operatorsWithoutInput: TextFilterOperator[] = ["isEmpty", "isNotEmpty", "last7Days", "last30Days", "thisWeek", "thisMonth"];
+
+function isFilterActive(filter: TextFilter): boolean {
+  if (operatorsWithoutInput.includes(filter.operator)) return true;
+  if (filter.operator === "between") return filter.value.trim().length > 0 && (filter.value2 ?? "").trim().length > 0;
+  return filter.value.trim().length > 0;
+}
+
+function describeFilter(filter: TextFilter): string {
+  const label = [...textFilterOperators, ...dateFilterOperators].find((item) => item.value === filter.operator)?.label.toLocaleLowerCase() ?? "";
+  if (operatorsWithoutInput.includes(filter.operator)) return label;
+  if (filter.operator === "between") return `${label} ${filter.value} and ${filter.value2}`;
+  return `${label} "${filter.value}"`;
+}
+
+// Dates are compared in Singapore time, matching the report timestamps.
+const singaporeToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Singapore" });
+function addDays(isoDate: string, days: number): string {
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
 
 function displayValue(value: string | number | null | undefined, column: StatusColumn): string {
   if (value === null || value === undefined || value === "") return "";
@@ -27,6 +65,7 @@ function displayValue(value: string | number | null | undefined, column: StatusC
 function matchesTextFilter(value: string, filter: TextFilter): boolean {
   const text = value.toLocaleLowerCase();
   const term = filter.value.trim().toLocaleLowerCase();
+  const today = singaporeToday();
   switch (filter.operator) {
     case "contains": return text.includes(term);
     case "doesNotContain": return !text.includes(term);
@@ -36,13 +75,74 @@ function matchesTextFilter(value: string, filter: TextFilter): boolean {
     case "doesNotEndWith": return !text.endsWith(term);
     case "equals": return text === term;
     case "doesNotEqual": return text !== term;
+    // Dates are yyyy-MM-dd strings, so string comparison is chronological; blank dates never match a date comparison.
+    case "lessThan": return text !== "" && text < term;
+    case "onOrBefore": return text !== "" && text <= term;
+    case "greaterThan": return text !== "" && text > term;
+    case "onOrAfter": return text !== "" && text >= term;
+    case "equalTo": return text === term;
+    case "between": {
+      const other = (filter.value2 ?? "").trim();
+      const [from, to] = term <= other ? [term, other] : [other, term];
+      return text !== "" && text >= from && text <= to;
+    }
+    case "isEmpty": return text === "";
+    case "isNotEmpty": return text !== "";
+    case "last7Days": return text !== "" && text >= addDays(today, -6) && text <= today;
+    case "last30Days": return text !== "" && text >= addDays(today, -29) && text <= today;
+    case "thisWeek": {
+      const start = addDays(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7));
+      return text !== "" && text >= start && text <= addDays(start, 6);
+    }
+    case "thisMonth": return text !== "" && text.startsWith(today.slice(0, 7));
   }
 }
 
+type QuickOption = { id: string; label: string; test: (values: Record<string, string | number | null>) => boolean };
+type StatusViewProps = {
+  title: string;
+  initialSheetId: string;
+  load: () => Promise<StatusResponse>;
+  startRefresh: () => Promise<unknown>;
+  // Single-select preset; choosing an option shows rows even without other filters.
+  quickFilter?: { label: string; options: QuickOption[] };
+  // Value filters applied on open, keyed by sheet id then column key.
+  initialFilters?: Record<string, Record<string, string[]>>;
+};
+
+const SHOW_ALL = "show-all";
+const deploymentQuickFilter = {
+  label: "Deployment",
+  options: [
+    { id: SHOW_ALL, label: "Show all", test: () => true },
+    { id: "pending-main", label: "Pending for FUT deployment", test: (values) => values.main === "Not deployed" },
+    // Bugs count as pending for SIT only once Done; PBIs and other types in any state.
+    { id: "pending-sit", label: "Pending for SIT deployment", test: (values) => values.sit === "Not deployed" && (values.type !== "Bug" || values.state === "Done") },
+  ],
+} satisfies StatusViewProps["quickFilter"];
+
 export function Status() {
+  return <StatusView title="Daily Status [Automation]" initialSheetId="tds" load={api.dailyStatus} startRefresh={api.refreshDailyStatus} />;
+}
+
+export function DeploymentStatus() {
+  return (
+    <StatusView
+      title="Deployment Status [Automation]"
+      initialSheetId="deployment"
+      initialFilters={{ deployment: { type: [JSON.stringify("Bug")] } }}
+      load={api.deploymentStatus}
+      startRefresh={api.refreshDeploymentStatus}
+      quickFilter={deploymentQuickFilter}
+    />
+  );
+}
+
+function StatusView({ title, initialSheetId, load: loadReport, startRefresh, quickFilter, initialFilters }: StatusViewProps) {
   const [data, setData] = useState<StatusResponse>({ report: null, run: null });
-  const [activeId, setActiveId] = useState("tds");
-  const [filters, setFilters] = useState<Record<string, Record<string, ValueFilter>>>({});
+  const [activeId, setActiveId] = useState(initialSheetId);
+  const [quickSelected, setQuickSelected] = useState("");
+  const [filters, setFilters] = useState<Record<string, Record<string, ValueFilter>>>(initialFilters ?? {});
   const [textFilters, setTextFilters] = useState<Record<string, Record<string, TextFilter>>>({});
   const [filterColumns, setFilterColumns] = useState<Record<string, string>>({});
   const [searches, setSearches] = useState<Record<string, string>>({});
@@ -60,13 +160,14 @@ export function Status() {
   const activeTextFilters = textFilters[activeId] ?? {};
   const search = searches[activeId] ?? "";
   const hasFilter = Object.keys(activeFilters).length > 0 ||
-    Object.values(activeTextFilters).some((filter) => filter.value.trim().length > 0) || search.trim().length > 0;
+    Object.values(activeTextFilters).some(isFilterActive) || search.trim().length > 0 ||
+    quickSelected !== "";
 
   async function load() {
     if (loadingRef.current) return;
     loadingRef.current = true;
     try {
-      const result = await api.dailyStatus();
+      const result = await loadReport();
       if (mounted.current) {
         setData(result);
         setError("");
@@ -128,7 +229,7 @@ export function Status() {
     setStarting(true);
     setError("");
     try {
-      await api.refreshDailyStatus();
+      await startRefresh();
       await load();
     } catch (err) {
       if (mounted.current) setError(String(err));
@@ -160,6 +261,7 @@ export function Status() {
       next[key] = {
         operator: update.operator ?? next[key]?.operator ?? "contains",
         value: update.value ?? next[key]?.value ?? "",
+        value2: update.value2 ?? next[key]?.value2 ?? "",
       };
       return { ...previous, [activeId]: next };
     });
@@ -176,6 +278,7 @@ export function Status() {
   const selectedColumn = sheet?.columns.find((column) => column.key === filterColumns[activeId]) ?? sheet?.columns[0];
   const selectedValues = selectedColumn ? activeFilters[selectedColumn.key] : undefined;
   const selectedTextFilter = selectedColumn ? activeTextFilters[selectedColumn.key] : undefined;
+  const isDateColumn = selectedColumn?.format === "date";
   useEffect(() => {
     if (valuesMenuRef.current) valuesMenuRef.current.open = false;
   }, [activeId, selectedColumn?.key]);
@@ -188,22 +291,24 @@ export function Status() {
   const visibleRows = useMemo(() => {
     if (!sheet || !hasFilter) return [];
     const term = search.trim().toLocaleLowerCase();
+    const quickOption = quickFilter?.options.find((option) => option.id === quickSelected);
     return sheet.rows.filter((row) =>
+      (!quickOption || quickOption.test(row.values)) &&
       Object.entries(activeFilters).every(([key, value]) => value === "all" || value.includes(JSON.stringify(row.values[key] ?? null))) &&
       Object.entries(activeTextFilters).every(([key, filter]) => {
         const column = sheet.columns.find((item) => item.key === key);
-        return !filter.value.trim() || !column || matchesTextFilter(displayValue(row.values[key], column), filter);
+        return !isFilterActive(filter) || !column || matchesTextFilter(displayValue(row.values[key], column), filter);
       }) &&
       (!term || sheet.columns.some((column) => displayValue(row.values[column.key], column).toLocaleLowerCase().includes(term))),
     );
-  }, [sheet, activeFilters, activeTextFilters, search, hasFilter]);
+  }, [sheet, activeFilters, activeTextFilters, search, hasFilter, quickFilter, quickSelected]);
   const failed = !!data.run?.endedAt && data.run.exitCode !== 0;
 
   return (
     <div className={`page status-page${expanded ? " status-page--expanded" : ""}`}>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Daily Status [Automation]</h1>
+          <h1 className="page-title">{title}</h1>
         </div>
         <div className="status-actions">
           <span className="status-run-state" role="status">
@@ -237,6 +342,14 @@ export function Status() {
         <>
           {!filtersHidden && <section id="status-filters" className="card status-filters" aria-label="Worksheet filters">
             <div className="status-filter-fields">
+              {quickFilter && (
+                <label>{quickFilter.label}
+                  <select value={quickSelected} onChange={(event) => setQuickSelected(event.target.value)}>
+                    <option value="">Select...</option>
+                    {quickFilter.options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                  </select>
+                </label>
+              )}
               <label>Search this sheet
                 <input value={search} onChange={(event) => setSearches((previous) => ({ ...previous, [activeId]: event.target.value }))} placeholder="Search any cell..." />
               </label>
@@ -245,23 +358,41 @@ export function Status() {
                   {sheet.columns.map((column) => <option key={column.key} value={column.key}>{column.filterLabel ?? column.label}</option>)}
                 </select>
               </label>
-              <label>Text match
+              <label>{isDateColumn ? "Date match" : "Text match"}
                 <select
-                  aria-label="Text filter operator"
-                  value={selectedTextFilter?.operator ?? "contains"}
+                  aria-label={isDateColumn ? "Date filter operator" : "Text filter operator"}
+                  value={selectedTextFilter?.operator ?? (isDateColumn ? "equalTo" : "contains")}
                   onChange={(event) => { if (selectedColumn) setTextFilter(selectedColumn.key, { operator: event.target.value as TextFilterOperator }); }}
                 >
-                  {textFilterOperators.map((operator) => <option key={operator.value} value={operator.value}>{operator.label}</option>)}
+                  {(isDateColumn ? dateFilterOperators : textFilterOperators).map((operator) => <option key={operator.value} value={operator.value}>{operator.label}</option>)}
                 </select>
               </label>
-              <label>Text filter
-                <input
-                  aria-label="Text filter value"
-                  value={selectedTextFilter?.value ?? ""}
-                  onChange={(event) => { if (selectedColumn) setTextFilter(selectedColumn.key, { value: event.target.value }); }}
-                  placeholder="Enter text..."
-                />
-              </label>
+              {!(isDateColumn && operatorsWithoutInput.includes(selectedTextFilter?.operator ?? "equalTo")) && (
+                <label>{isDateColumn ? (selectedTextFilter?.operator === "between" ? "From" : "Date filter") : "Text filter"}
+                  <input
+                    type={isDateColumn ? "date" : "text"}
+                    aria-label={isDateColumn ? "Date filter value" : "Text filter value"}
+                    value={selectedTextFilter?.value ?? ""}
+                    onChange={(event) => {
+                      if (!selectedColumn) return;
+                      setTextFilter(selectedColumn.key, isDateColumn && !selectedTextFilter
+                        ? { operator: "equalTo", value: event.target.value }
+                        : { value: event.target.value });
+                    }}
+                    placeholder="Enter text..."
+                  />
+                </label>
+              )}
+              {isDateColumn && selectedTextFilter?.operator === "between" && (
+                <label>To
+                  <input
+                    type="date"
+                    aria-label="Date filter end value"
+                    value={selectedTextFilter.value2 ?? ""}
+                    onChange={(event) => { if (selectedColumn) setTextFilter(selectedColumn.key, { value2: event.target.value }); }}
+                  />
+                </label>
+              )}
               <div className="status-value-filter">
                 <span>Filter values</span>
                 <details className="status-values-dropdown" ref={valuesMenuRef}>
@@ -305,11 +436,12 @@ export function Status() {
                 setFilters((previous) => ({ ...previous, [activeId]: {} }));
                 setTextFilters((previous) => ({ ...previous, [activeId]: {} }));
                 setSearches((previous) => ({ ...previous, [activeId]: "" }));
+                setQuickSelected("");
               }}>
                 Clear filters
               </button>
             </div>
-            {(Object.keys(activeFilters).length > 0 || Object.values(activeTextFilters).some((filter) => filter.value.trim().length > 0)) && (
+            {(Object.keys(activeFilters).length > 0 || Object.values(activeTextFilters).some(isFilterActive)) && (
               <div className="status-filter-chips">
                 {Object.entries(activeFilters).map(([key, value]) => {
                   const column = sheet.columns.find((item) => item.key === key);
@@ -323,10 +455,9 @@ export function Status() {
                 })}
                 {Object.entries(activeTextFilters).map(([key, filter]) => {
                   const column = sheet.columns.find((item) => item.key === key);
-                  const operator = textFilterOperators.find((item) => item.value === filter.operator);
-                  return column && filter.value.trim() && (
+                  return column && isFilterActive(filter) && (
                     <button className="btn btn-ghost btn-sm" key={`text-${key}`} onClick={() => clearTextFilter(key)} title="Remove text filter">
-                        {column.filterLabel ?? column.label} {operator?.label.toLocaleLowerCase()} "{filter.value}" &times;
+                        {column.filterLabel ?? column.label} {describeFilter(filter)} &times;
                     </button>
                   );
                 })}
@@ -379,7 +510,7 @@ export function Status() {
                 </tbody>
               </table>
             </div>
-            <div className="status-sheet-tabs" role="tablist" aria-label="Report worksheets">
+            {(data.report?.sheets.length ?? 0) > 1 && <div className="status-sheet-tabs" role="tablist" aria-label="Report worksheets">
               {data.report?.sheets.map((item) => (
                 <button
                   key={item.id}
@@ -391,7 +522,7 @@ export function Status() {
                   {item.name}
                 </button>
               ))}
-            </div>
+            </div>}
           </div>
         </>
       )}

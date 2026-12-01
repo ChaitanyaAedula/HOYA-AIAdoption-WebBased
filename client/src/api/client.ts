@@ -158,7 +158,7 @@ export interface StatusColumn {
   key: string;
   label: string;
   filterLabel?: string;
-  format: "text" | "percent";
+  format: "text" | "percent" | "date";
 }
 
 export interface StatusSheet {
@@ -196,6 +196,9 @@ export const api = {
   dailyStatus: () => getJson<StatusResponse>("/reports/status"),
   refreshDailyStatus: () =>
     postJson<{ runId: string; startedAt: string }, Record<string, never>>("/reports/status/refresh", {}),
+  deploymentStatus: () => getJson<StatusResponse>("/reports/deployment-status"),
+  refreshDeploymentStatus: () =>
+    postJson<{ runId: string; startedAt: string }, Record<string, never>>("/reports/deployment-status/refresh", {}),
   // Health & config
   health: () => getJson<HealthInfo>("/health"),
 

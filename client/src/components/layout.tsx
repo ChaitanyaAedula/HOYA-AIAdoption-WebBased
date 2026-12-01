@@ -4,7 +4,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 export function Layout() {
   const navigate = useNavigate();
   const location = useLocation();
-  const isStatusPage = location.pathname === "/status";
+  const isStatusPage = location.pathname === "/status" || location.pathname === "/deployment-status";
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [serverOk, setServerOk] = useState<boolean | null>(null);
 

@@ -50,10 +50,10 @@ flowchart LR
 | **Backend** (`server/`) | 8080 | Express API: prompt assembly, AI calls, file writes, live streaming, and it runs the PowerShell scripts in `server/scripts/`. |
 | **Copilot Bridge** (`tools/vscode-copilot-bridge/`) | 3131 | Optional VS Code extension that exposes your GitHub Copilot as a local API. Only runs while VS Code is open. |
 
-Repository layout:
+Repository layout (shown here as `HOYA-AI-Adoption/`, the folder name used in the setup steps):
 
 ```
-AILite/
+HOYA-AI-Adoption/
 ├── Start.bat, launcher.js    start here: opens the Setup Page
 ├── package.json              root npm scripts (install:all, launcher, dev:server, dev:client, ...)
 ├── client/                   React/Vite frontend, the app you use
@@ -216,10 +216,13 @@ grant SharePoint access, so a SharePoint failure in Release Notes only logs a wa
 ## 3. Get the code and install
 
 ```powershell
-git clone https://github.com/ChaitanyaAedula/AILite.git
-Set-Location .\AILite
+git clone https://github.com/ChaitanyaAedula/AILite.git HOYA-AI-Adoption
+Set-Location .\HOYA-AI-Adoption
 npm run install:all
 ```
+
+The GitHub repository is still named **AILite**; the final argument to `git clone` gives the local folder
+the clearer **HOYA-AI-Adoption** name used throughout this guide.
 
 If you received the folder as a copy or ZIP, skip the clone and `Set-Location` into it. Every command in
 this guide runs from this root folder.
@@ -410,6 +413,24 @@ stops the script with a message naming it.
 The sheet layout, column labels, formulas and the status labels (`Delayed`, `On Track`, `Needs data`) are not
 settings, because the Daily Status page reads them by exact name.
 
+### 6.4a `deployment-status-settings.psd1` — settings for the Deployment Status page
+
+A separate settings file used only by **deployment-status.ps1**. Every setting has its purpose written on its right in the file.
+
+| Setting | What it holds |
+|---|---|
+| `Branches` | The TFVC paths of `Dev`, `Main` (shown as FUT) and `SIT` |
+| `Fields` | The Azure DevOps fields read for Root Cause, Build Status (PBI), Created and Closed date |
+| `TargetTypes` | The work item types reported (PBI and Bug); a Task is followed up to its parent of one of these types |
+| `IgnoredTypes` | Linked types that are skipped (Code Review Request and Response) |
+| `MaxParentLevels` | How many parent levels are followed from a Task |
+| `TimeZoneId` | The time zone of the Created and Closed dates (Singapore) |
+| `NotDeployedText` | The text shown when a changeset has no Main or SIT match |
+| `PageSize`, `MaxChangesPerChangeset` | Paging limits for the Azure DevOps calls |
+
+The script keeps the details of each changeset in `output/reports/DeploymentStatus.changes-cache.json` so later
+refreshes only read new changesets. Delete that file to force a full re-read.
+
 ### 6.5 `test-report-settings.psd1` — settings for the Test Report
 
 A separate settings file used only by **test-report.ps1**. Every setting has its purpose written on its right in the file. A
@@ -488,6 +509,23 @@ Open **http://localhost:5173**. The left menu has: **Dashboard**, **Daily Status
    left to collapse or reopen it.
 4. A failed or stopped refresh keeps the previous data. No Excel or ImportExcel is needed for this page.
 
+### 7.2a Deployment Status
+
+**Reports → Deployment Status → Open** shows where each Dev changeset has been deployed, in the same full-screen
+layout as Daily Status. Each row is one Dev → Main (FUT) → SIT path for one work item; a changeset is repeated,
+never combined. A Task is shown as its parent PBI or Bug. A missing Main or SIT changeset shows **Not deployed**.
+
+1. Select **Refresh** to read Azure DevOps (about 2 minutes the first time, faster afterwards). A failed or stopped
+   refresh keeps the previous data.
+2. Rows are hidden until you filter. The page opens with **Work Item Type = Bug** selected; remove that chip to see PBIs.
+3. **Deployment** is a single-choice dropdown:
+   - **Show all**: every row.
+   - **Pending for FUT deployment**: rows with no Main changeset, whatever the Bug state.
+   - **Pending for SIT deployment**: rows with no SIT changeset; Bugs appear only when their State is **Done**, PBIs in any state.
+4. The other filters work per field. Text columns offer text matches; **Created Date** and **Closed Date** offer date
+   options (Less than, Greater than, Equal to, Between, Is empty, Last 7 days, This month and more, in Singapore time).
+5. **Hide filters** and **Expand worksheet** behave as in Daily Status.
+
 ### 7.3 Reports
 
 **Reports** pulls data from Azure DevOps and SharePoint into Excel and Word. Each card has a **Generate**
@@ -500,6 +538,13 @@ a **Download** link.
 | **Release Notes** | Pipeline runs and linked changes (Excel) plus release notes (Word). Opens a window: pick a pipeline, then one or more of its recent successful runs. Adds Known issues and Prerequisites from SharePoint. | `<Pipeline>_<timestamp>.xlsx`, `<Pipeline>_RelNotes_<timestamp>.docx` |
 | **Deployment Notes** | Planned changes and check-in authors (Excel) plus deployment notes (Word), driven by the SharePoint changeset list. | `DeploymentNotes_<timestamp>.xlsx`, `DeploymentNotes_<timestamp>.docx` |
 | **CAR Report Helper** | Object authors, projects, PBI owners, area paths and FUT waves. | `D365FOObjectFirstCheckin_<timestamp>.xlsx` |
+
+In the **Release Notes** window, select a pipeline first. The run list is deliberately cleared for each
+new pipeline selection and reloads only that pipeline's recent successful runs; wait for the loading
+caption to finish before selecting runs. Click **Generate** only after selecting one or more runs; otherwise
+the window keeps open and asks you to select at least one successful run.
+Use **Cancel** or press **Escape** to close the window without generating a report. If loading fails, the
+window shows the pipeline-specific error and stays open so you can select another pipeline or retry.
 
 How **Deployment Notes** chooses what to include: a SharePoint list item is included only when it has a
 **MergeDate**, a **Deployment Planned In** value, valid **ChangesetNumber** and **MainBranchchangeset**
@@ -644,7 +689,7 @@ output\                       git-ignored; holds the workspace above plus:
   flow" beats "write an FDD".
 - **Upload the right references, not everything.** Tick only what is relevant; a focused prompt is better and
   cheaper.
-- **Mind the context size.** Very large files are capped (about 40k characters each). Split or summarize huge
+- **Mind the context size.** Very large files are capped (about 80k characters each). Split or summarize huge
   inputs.
 - **Use a bigger-context model for big jobs.** The bridge has a smaller transport limit; for very large
   documents choose Azure OpenAI (128k) or Claude (200k).
@@ -661,6 +706,7 @@ output\                       git-ignored; holds the workspace above plus:
 3. Documents: Dashboard → project → feature → upload, pick a type → **Generate**.
 4. Reports and analyzers: **Reports** / **Analyzers** → **Generate** → download from the list.
 5. Daily Status: **Daily Status** → **Refresh** → filter.
+   Deployment Status: **Reports → Deployment Status → Open** → **Refresh** → pick a Deployment filter.
 6. Stop services with the Setup Page's **Stop** buttons, or **Ctrl+C** in manual terminals.
 
 ---
