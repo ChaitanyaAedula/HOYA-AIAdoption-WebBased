@@ -6,6 +6,8 @@ import { APP_ROOT, isFile, safeJoin, projectsRoot } from "../lib/app-paths.js";
 import { startScriptRun } from "../lib/executor/script-executor.js";
 import type { RunDescriptor } from "../lib/executor/llm-executor.js";
 import { loadWorkspaceEnv, penv } from "../lib/workspace-env.js";
+import { RFP_PROMPT, RFP_SAMPLE, startRfpRun } from "../lib/executor/rfp-executor.js";
+import { readRfpWorkbook } from "../lib/rfp-workbook.js";
 
 export const analyzersRouter = Router();
 
@@ -103,6 +105,13 @@ interface AnalyzerDef {
 // To add an analyzer: add an entry here and put its script in server/scripts/analyzers.
 const ANALYZERS: AnalyzerDef[] = [
   {
+    id: "rfp-requirement-analyzer",
+    label: "RFP Requirement Analyzer",
+    description:
+      "Download and fill the sample Excel.\nGenerate with your completed .xlsx.\nGet fit/gap and WRICEF analysis.",
+    script: "rfp-executor.ts",
+  },
+  {
     id: "business-req-analyzer",
     label: "Business Requirement Analyzer",
     description:
@@ -128,7 +137,7 @@ analyzersRouter.get("/", async (_req, res) => {
     label,
     description,
     script,
-    available: isFile(join(SCRIPTS_DIR, script)),
+    available: id === "rfp-requirement-analyzer" ? isFile(RFP_PROMPT) && isFile(RFP_SAMPLE) : isFile(join(SCRIPTS_DIR, script)),
   }));
 
   let files: Array<{ name: string; size: number; mtime: string }> = [];
@@ -146,11 +155,49 @@ analyzersRouter.get("/", async (_req, res) => {
   res.json({ scriptsDir: SCRIPTS_DIR, analyzers, files });
 });
 
-analyzersRouter.post("/run", (req, res) => {
-  const body = req.body as { analyzerId?: string; model?: string };
+analyzersRouter.get("/rfp/sample", (_req, res) => {
+  if (!isFile(RFP_SAMPLE)) {
+    res.status(404).json({ error: "RFP sample workbook is missing." });
+    return;
+  }
+  res.download(RFP_SAMPLE, "RFP_Requirements_Sample.xlsx");
+});
+
+analyzersRouter.post("/run", async (req, res, next) => {
+  const body = req.body as { analyzerId?: string; model?: string; file?: { filename?: string; content?: string } };
   const def = ANALYZERS.find((a) => a.id === body?.analyzerId);
   if (!def) {
     res.status(400).json({ error: "Unknown analyzer." });
+    return;
+  }
+  if (body.model !== undefined && typeof body.model !== "string") {
+    res.status(400).json({ error: "Model must be a string." });
+    return;
+  }
+  const settings = loadWorkspaceEnv(projectsRoot(res.locals.projectsRoot as string | undefined));
+  const model = body.model?.trim() || penv("COPILOT_BRIDGE_MODEL_FAMILY", settings)?.trim();
+  if (def.id === "rfp-requirement-analyzer") {
+    const file = body.file;
+    if (!file || typeof file.filename !== "string" || !/\.xlsx$/i.test(file.filename) ||
+      typeof file.content !== "string" || !file.content.length ||
+      file.content.length > 14 * 1024 * 1024 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(file.content)) {
+      res.status(400).json({ error: "Select an Excel .xlsx RFP Requirement Document (maximum 10 MB)." });
+      return;
+    }
+    let doc;
+    try {
+      const data = Buffer.from(file.content, "base64");
+      if (data.length > 10 * 1024 * 1024) throw new Error("The workbook exceeds the 10 MB limit.");
+      doc = await readRfpWorkbook(data);
+    } catch (error) {
+      res.status(400).json({ error: `Invalid RFP workbook: ${String(error)}` });
+      return;
+    }
+    try {
+      const run = startRfpRun(doc, file.filename, model || "gpt-4o", settings);
+      attachAnalyzerGenerationLog(run, def.label);
+      res.json({ runId: run.runId, startedAt: run.startedAt });
+    } catch (error) { next(error); }
     return;
   }
   const scriptPath = join(SCRIPTS_DIR, def.script);
@@ -161,8 +208,6 @@ analyzersRouter.post("/run", (req, res) => {
   // Both analyzer scripts accept an optional -Model override (default gpt-4o). An explicit
   // request model wins; otherwise fall back to the "Default LLM model" set on the LLM Settings
   // page (COPILOT_BRIDGE_MODEL_FAMILY), and finally to the script's own built-in default.
-  const settings = loadWorkspaceEnv(projectsRoot(res.locals.projectsRoot as string | undefined));
-  const model = body.model?.trim() || penv("COPILOT_BRIDGE_MODEL_FAMILY", settings)?.trim();
   const args = model ? ["-Model", model] : [];
   const run = startScriptRun({ scriptPath, cwd: SCRIPTS_DIR, args });
   attachAnalyzerGenerationLog(run, def.label);

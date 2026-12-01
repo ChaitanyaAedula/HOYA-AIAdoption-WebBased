@@ -1054,6 +1054,101 @@ textarea.input {
   border-bottom: 1px solid var(--border);
   background: var(--panel-2);
 }
+.rfp-upload-modal {
+  max-width: 520px;
+  max-height: none;
+  overflow: visible;
+}
+.rfp-upload-modal .modal-header .section-title {
+  margin: 0;
+}
+.rfp-upload-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 20px;
+}
+.rfp-selected-file {
+  min-height: 42px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  overflow-wrap: anywhere;
+}
+.rfp-file-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 10px;
+}
+.rfp-browse-button {
+  align-self: stretch;
+  white-space: nowrap;
+  min-width: 92px;
+}
+.rfp-selected-file--empty {
+  color: var(--muted);
+}
+.rfp-consent {
+  margin: 0;
+  line-height: 1.5;
+}
+.rfp-progress-card {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.rfp-progress-heading,
+.rfp-progress-heading > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rfp-progress-percent {
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 700;
+}
+.rfp-progress-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+.rfp-progress-track {
+  height: 9px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+.rfp-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 180ms ease;
+}
+.rfp-progress-detail {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.rfp-upload-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+}
 .doc-editor-title {
   display: flex;
   align-items: center;

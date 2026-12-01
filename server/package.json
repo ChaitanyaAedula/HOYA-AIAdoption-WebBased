@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "node --watch --import tsx/esm src/index.ts",
     "start": "node --import tsx/esm src/index.ts",
+    "test:rfp": "node --import tsx --test tests/rfp-analyzer.test.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc"
   },

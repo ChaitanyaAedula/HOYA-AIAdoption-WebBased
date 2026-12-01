@@ -468,6 +468,19 @@ function StatusView({ title, initialSheetId, load: loadReport, startRefresh, qui
             <div className="status-sheet-caption">
               <h2>{sheet.name}</h2>
               {hasFilter && <span>{visibleRows.length} rows</span>}
+              <button type="button" onClick={() => {
+                const esc = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+                const head = sheet.columns.map((column) => `<th>${esc(column.label)}</th>`).join("");
+                const body = visibleRows.map((row) => `<tr>${sheet.columns.map((column) =>
+                  `<td>${esc(displayValue(row.values[column.key], column))}</td>`).join("")}</tr>`).join("");
+                const html = `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"></head><body><table border="1"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></body></html>`;
+                const url = URL.createObjectURL(new Blob(["\ufeff", html], { type: "application/vnd.ms-excel;charset=utf-8" }));
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = `${sheet.name.replace(/[^\w-]+/g, "_")}.xls`;
+                link.click();
+                URL.revokeObjectURL(url);
+              }}>Export to Excel</button>
             </div>
             <div className="status-grid-scroll" role="region" aria-label={`${sheet.name} worksheet`} tabIndex={0}>
               <table className="status-grid">

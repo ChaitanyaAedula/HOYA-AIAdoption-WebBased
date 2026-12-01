@@ -296,11 +296,13 @@ export const api = {
       analyzers: AnalyzerInfo[];
       files: Array<{ name: string; size: number; mtime: string }>;
     }>("/analyzers"),
-  runAnalyzer: (analyzerId: string, model?: string) =>
-    postJson<{ runId: string; startedAt: string }, { analyzerId: string; model?: string }>("/analyzers/run", {
+  runAnalyzer: (analyzerId: string, model?: string, file?: UploadFile) =>
+    postJson<{ runId: string; startedAt: string }, { analyzerId: string; model?: string; file?: UploadFile }>("/analyzers/run", {
       analyzerId,
       model,
+      file,
     }),
+  rfpSampleUrl: () => `${BASE}/analyzers/rfp/sample`,
   analyzerFileUrl: (name: string) => `${BASE}/analyzers/files/${encodeURIComponent(name)}`,
   analyzerGenerations: () => getJson<{ entries: AnalyzerGenerationEntry[] }>("/analyzers/generations"),
 };
