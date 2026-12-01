@@ -7,7 +7,7 @@ configuring the AI provider, and using the tool from the **front end** (the brow
 > **What the tool does, in one line:** generate design documents (technical design, design reviews, unit
 > test cases, WRICEF inventory) from your reference files and a plain-English brief, **and** produce Azure
 > DevOps / SharePoint reports (Daily Status, Test Report, Release Notes, Deployment Notes,
-> CAR Report) and AI analyses (Business Requirement, Defects).
+> CAR Report) and AI analyses (RFP Requirements, Business Requirement, Defects).
 
 ## Contents
 
@@ -559,17 +559,47 @@ Things to know:
 
 ### 7.4 Analyzers
 
-**Analyzers** runs two AI-assisted analyses. Both send data to the Copilot Bridge, so keep VS Code open with
+**Analyzers** runs three AI-assisted analyses. They send data to the Copilot Bridge, so keep VS Code open with
 the bridge running. The model is the **Default LLM model** from LLM Settings, or `gpt-4o` if none is set.
 
 | Analyzer | What it does | Output (in `output/analyzers/`) |
 |---|---|---|
+| **RFP Requirement Analyzer** (first card) | Downloads a sample Excel workbook, then accepts your completed RFP Requirement Document (`.xlsx` only, maximum 10 MB). Reviews D365 F&O fit/gap and WRICEF using the bundled RFP prompt. No Azure DevOps sign-in, PowerShell or desktop Excel needed to generate. | `<original>_<run-id>_SA_Analysis.xlsx` |
 | **Business Requirement Analyzer** | Opens a searchable list of Business Requirement work items (ID, title, area path, `GAP_ADF`). The chosen item and its parent are analyzed for fit/gap, best workaround, whether customization is needed (by WRICEF type), complexity, and effect on standard D365 behavior. A confirmation dialog appears before anything is sent. Does not change Azure DevOps. | `BusinessReqAnalysis_<id>_<Title>_<timestamp>.md` |
 | **Defect Analyzer** | Scans FUT/SIT defects and builds a workbook with dashboards, charts and pivot tables; the AI assigns short generic Patterns per phase. | `DefectBugAnalysis_<Category>_<timestamp>.xlsx` |
 
 Click **Generate** on a card, follow the terminal panel, then download the file from **Generated analyses**. The
 **Generations** table records each run's model and token use. The Markdown output keeps its tables; paste them into Excel or use
 Excel's *Data > Get Data > From File > From Markdown*.
+
+**RFP workbook workflow**
+
+1. On the first analyzer card, click **Download sample Excel**, save it locally and fill the input columns from row 3:
+   Req #, Workstream, Requirement, Response S/C/D/T/N, Comments, Response After Peer Review S/C/D/T/N, Comments After Review.
+   The review response/comments may be blank. Keep the two header rows; use unique requirement IDs.
+2. Click **Generate** to open the browser's file picker. Select the saved `.xlsx`.
+3. Check the selected filename and data-sharing notice, then click **OK - Analyse workbook**. This sends requirement
+   data to the configured Copilot Bridge and its provider. Cancel sends nothing.
+4. Follow progress, then download the analysed Excel from **Generated analyses**. It preserves the input and Key sheet,
+   writes H-AB, and adds live totals, a **WRICEF Summary** with an **OK** check, and **RFP Analysis Notes**.
+   The uploaded original is not saved or overwritten. Generated workbooks remain in `output/analyzers/` until removed.
+
+To limit AI usage, code handles workbook reading/writing, header validation, output routing checks, all fifteen count
+columns, formatting, formulas and summary checks. AI only performs semantic fit/gap and sizing in batches of up to
+eight rows (also bounded by input size); T rows needing only product names use a shorter extraction prompt. T rows
+with an existing ISV value or no commentary use no AI. The prompt's version history and code-only formatting
+instructions are excluded from AI requests. A compact analysis/rulebook execution brief is sent instead of the full
+reference prompt; each request payload is bounded to 12,000 characters, and oversized individual requirements are
+rejected before an AI call with guidance to split or shorten them. This avoids provider context-limit errors like
+"Message exceeds token limit" while retaining the fit-gap, classification, sizing, security and NFR decision rules.
+There are no automatic retries or background AI calls before confirmation. Token usage in **Generations** is estimated.
+AI judgments still need solution-architect review; this is not a zero-AI or guaranteed-low-token process.
+
+The supplied prompt lives in `server/prompts/d365-fo-rfp-requirement-analyzer.md`; the downloadable sample is
+`server/templates/RFP_Requirements_Sample.xlsx`. Both ship with the application.
+The RFP upload uses `POST /api/analyzers/run` with `analyzerId: "rfp-requirement-analyzer"` and
+`file: { filename, content }` (base64). The sample is served by `GET /api/analyzers/rfp/sample`.
+Run its workbook/API tests with `npm --prefix server run test:rfp` (simulated AI, no provider calls).
 
 ### 7.5 LLM Settings and Settings
 
