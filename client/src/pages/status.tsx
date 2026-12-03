@@ -151,7 +151,7 @@ function StatusView({ title, initialSheetId, load: loadReport, startRefresh, qui
   const [searches, setSearches] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState(false);
   const [filtersHidden, setFiltersHidden] = useState(false);
-  const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
+  const [hiddenColumns, setHiddenColumns] =   useState<string[]>(["areaPath", "buildStatus"]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
