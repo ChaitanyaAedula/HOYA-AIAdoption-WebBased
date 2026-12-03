@@ -37,9 +37,33 @@ $changesetComments = @{}
 # Visual Studio's own merge-candidate list (id -> partially merged). Null when it cannot be read.
 function Get-MergeCandidates {
     param([string]$Source, [string]$Target)
+    # Runs under Windows PowerShell 5.1 because the Visual Studio TFVC client is .NET Framework only.
+    $clientScript = @'
+$ErrorActionPreference = "Stop"
+$clientPath = Get-ChildItem 'C:\Program Files\Microsoft Visual Studio', 'C:\Program Files (x86)\Microsoft Visual Studio' -Recurse -Filter 'Microsoft.TeamFoundation.VersionControl.Client.dll' -ErrorAction SilentlyContinue |
+    Select-Object -First 1 -ExpandProperty DirectoryName
+if (-not $clientPath) { throw "Visual Studio Team Explorer client libraries were not found." }
+$json = [Reflection.Assembly]::LoadFrom("$clientPath\Newtonsoft.Json.dll")
+[AppDomain]::CurrentDomain.add_AssemblyResolve({ param($sender, $e) if ($e.Name -like 'Newtonsoft.Json*') { return $json } return $null })
+foreach ($name in 'Microsoft.VisualStudio.Services.Common', 'Microsoft.VisualStudio.Services.WebApi', 'Microsoft.TeamFoundation.Core.WebApi', 'Microsoft.TeamFoundation.Client', 'Microsoft.TeamFoundation.Common', 'Microsoft.TeamFoundation.VersionControl.Client', 'Microsoft.TeamFoundation.VersionControl.Common') {
+    [void][Reflection.Assembly]::LoadFrom("$clientPath\$name.dll")
+}
+$credential = New-Object Microsoft.VisualStudio.Services.OAuth.VssOAuthAccessTokenCredential($env:ADO_ACCESS_TOKEN)
+$credentials = New-Object Microsoft.VisualStudio.Services.Common.VssCredentials($credential)
+$collection = New-Object Microsoft.TeamFoundation.Client.TfsTeamProjectCollection([uri]$env:ADO_ORG_URL, $credentials)
+$versionControl = $collection.GetService([Microsoft.TeamFoundation.VersionControl.Client.VersionControlServer])
+$candidates = $versionControl.GetMergeCandidates($env:ADO_MERGE_SOURCE, $env:ADO_MERGE_TARGET, [Microsoft.TeamFoundation.VersionControl.Client.RecursionType]::Full)
+$result = [ordered]@{}
+foreach ($candidate in $candidates) { $result[[string]$candidate.Changeset.ChangesetId] = [bool]$candidate.Partial }
+$result | ConvertTo-Json -Compress
+'@
     try {
         $env:ADO_ACCESS_TOKEN = $TokenValue
-        $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\merge-candidates.ps1" -OrgUrl $orgUrl -Source $Source -Target $Target 2>&1
+        $env:ADO_ORG_URL = $orgUrl
+        $env:ADO_MERGE_SOURCE = $Source
+        $env:ADO_MERGE_TARGET = $Target
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($clientScript))
+        $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded 2>&1
         if ($LASTEXITCODE -ne 0) { throw ($output | Out-String) }
         $candidates = @{}
         foreach ($property in ($output | Out-String | ConvertFrom-Json).PSObject.Properties) { $candidates[[int]$property.Name] = [bool]$property.Value }
@@ -47,7 +71,12 @@ function Get-MergeCandidates {
     } catch {
         Write-Warning "Visual Studio merge candidates unavailable for $Target; using the file-level estimate. $($_.Exception.Message)"
         return $null
-    } finally { $env:ADO_ACCESS_TOKEN = $null }
+    } finally {
+        $env:ADO_ACCESS_TOKEN = $null
+        $env:ADO_ORG_URL = $null
+        $env:ADO_MERGE_SOURCE = $null
+        $env:ADO_MERGE_TARGET = $null
+    }
 }
 
 function Get-BranchChangesetIds {
