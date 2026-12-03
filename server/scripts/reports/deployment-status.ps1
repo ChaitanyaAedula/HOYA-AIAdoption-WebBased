@@ -34,6 +34,22 @@ function Invoke-Ado {
 
 $changesetComments = @{}
 
+# Visual Studio's own merge-candidate list (id -> partially merged). Null when it cannot be read.
+function Get-MergeCandidates {
+    param([string]$Source, [string]$Target)
+    try {
+        $env:ADO_ACCESS_TOKEN = $TokenValue
+        $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\merge-candidates.ps1" -OrgUrl $orgUrl -Source $Source -Target $Target 2>&1
+        if ($LASTEXITCODE -ne 0) { throw ($output | Out-String) }
+        $candidates = @{}
+        foreach ($property in ($output | Out-String | ConvertFrom-Json).PSObject.Properties) { $candidates[[int]$property.Name] = [bool]$property.Value }
+        return $candidates
+    } catch {
+        Write-Warning "Visual Studio merge candidates unavailable for $Target; using the file-level estimate. $($_.Exception.Message)"
+        return $null
+    } finally { $env:ADO_ACCESS_TOKEN = $null }
+}
+
 function Get-BranchChangesetIds {
     param([string]$Path)
     $ids = [System.Collections.Generic.List[int]]::new()
@@ -128,7 +144,7 @@ function Get-PathIndex {
 # Returns a hashtable: source changeset id -> target changesets that merged it.
 # Like Visual Studio's changeset tracking, a merge links the latest source changeset inside each merged version range of an item, not every changeset the range spans.
 function Get-MergeMap {
-    param([int[]]$TargetIds, [hashtable]$SourceIndex, [string]$SourcePath, [string]$Label)
+    param([int[]]$TargetIds, [int[]]$SourceIds, [hashtable]$SourceIndex, [string]$SourcePath, [string]$Label)
     $map = @{}
     $sourceKeys = @($SourceIndex.Keys)
     $firstTargetId = ($TargetIds | Measure-Object -Minimum).Minimum
@@ -172,7 +188,57 @@ function Get-MergeMap {
             $map[$sourceId].Add($targetId)
         }
     }
+    $script:partialMerged[$Label] = Get-PartialMerged -TargetIds $TargetIds -FirstTargetId $firstTargetId -SourceIds $SourceIds -SourcePath $SourcePath -Map $map -Candidates $script:candidates[$Label]
     return $map
+}
+
+# Applies Visual Studio's merge-candidate rule: a source changeset is merged only when every one of its files is covered by a target's merge range.
+# Fully covered -> merged; some covered -> partial; none covered -> not merged. Changesets linked by the first target's range rule count as merged.
+function Get-PartialMerged {
+    param([int[]]$TargetIds, [int]$FirstTargetId, [int[]]$SourceIds, [string]$SourcePath, [hashtable]$Map, $Candidates)
+    $ranges = @{}
+    foreach ($targetId in $TargetIds) {
+        if ($targetId -eq $FirstTargetId) { continue }
+        foreach ($change in (Get-ChangesetChanges $targetId)) {
+            foreach ($source in $change.mergeSources) {
+                if (-not $source) { continue }
+                $key = ([string]$source.serverItem).ToLowerInvariant()
+                if (-not $ranges.ContainsKey($key)) { $ranges[$key] = [System.Collections.Generic.List[object]]::new() }
+                $ranges[$key].Add(@([int]$source.versionFrom, [int]$source.versionTo, $targetId))
+            }
+        }
+    }
+    $partial = [System.Collections.Generic.HashSet[int]]::new()
+    foreach ($sourceId in $SourceIds) {
+        if ($Map.ContainsKey($sourceId) -and $Map[$sourceId].Contains($FirstTargetId)) { continue }
+        $merged = 0; $unmerged = 0
+        $targets = [System.Collections.Generic.SortedSet[int]]::new()
+        foreach ($change in (Get-ChangesetChanges $sourceId)) {
+            if ($change.isFolder -or -not $change.path.StartsWith($SourcePath, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $key = $change.path.ToLowerInvariant()
+            $first = $null
+            while ($key) {
+                if ($ranges.ContainsKey($key)) { foreach ($range in $ranges[$key]) { if ($range[1] -ge $sourceId -and ($null -eq $first -or $range[2] -lt $first)) { $first = $range[2] } } }
+                $cut = $key.LastIndexOf('/')
+                $key = if ($cut -gt 0) { $key.Substring(0, $cut) } else { "" }
+            }
+            if ($null -ne $first) { $merged++; [void]$targets.Add($first) } else { $unmerged++ }
+        }
+        if ($merged + $unmerged -eq 0) { continue }
+        if ($null -ne $Candidates) {
+            # Visual Studio decides: listed = not merged (or partial when flagged); unlisted = merged.
+            if ($Candidates.ContainsKey($sourceId)) {
+                if ($Candidates[$sourceId] -and $merged -gt 0) { $Map[$sourceId] = [System.Collections.Generic.List[int]]::new($targets); [void]$partial.Add($sourceId) }
+                elseif ($Candidates[$sourceId]) { [void]$Map.Remove($sourceId); [void]$partial.Add($sourceId) }
+                else { [void]$Map.Remove($sourceId) }
+            } elseif ($merged -gt 0) { $Map[$sourceId] = [System.Collections.Generic.List[int]]::new($targets) }
+            continue
+        }
+        if ($merged -eq 0) { [void]$Map.Remove($sourceId); continue }
+        $Map[$sourceId] = [System.Collections.Generic.List[int]]::new($targets)
+        if ($unmerged -gt 0) { [void]$partial.Add($sourceId) }
+    }
+    return $partial
 }
 $workItemCache = @{}
 function Get-WorkItems {
@@ -216,8 +282,13 @@ $sitIds = Get-BranchChangesetIds $branches.SIT
 Initialize-ChangeCache $devIds "Dev"
 Initialize-ChangeCache $mainIds "Main"
 Initialize-ChangeCache $sitIds "SIT"
-$devToMain = Get-MergeMap -TargetIds $mainIds -SourceIndex (Get-PathIndex $devIds "Dev") -SourcePath $branches.Dev -Label "Main"
-$mainToSit = Get-MergeMap -TargetIds $sitIds -SourceIndex (Get-PathIndex $mainIds "Main") -SourcePath $branches.Main -Label "SIT"
+$partialMerged = @{}
+$candidates = @{
+    Main = Get-MergeCandidates $branches.Dev $branches.Main
+    SIT  = Get-MergeCandidates $branches.Main $branches.SIT
+}
+$devToMain = Get-MergeMap -TargetIds $mainIds -SourceIds $devIds -SourceIndex (Get-PathIndex $devIds "Dev") -SourcePath $branches.Dev -Label "Main"
+$mainToSit = Get-MergeMap -TargetIds $sitIds -SourceIds $mainIds -SourceIndex (Get-PathIndex $mainIds "Main") -SourcePath $branches.Main -Label "SIT"
 
 Write-Host "Reading linked work items..."
 $linkedByChangeset = @{}
@@ -254,6 +325,8 @@ foreach ($devId in $devIds) {
             $paths.Add(@{
                 main = if ($null -ne $mainId) { [string]$mainId } else { $notDeployed }
                 sit  = if ($null -ne $sitId) { [string]$sitId } else { $notDeployed }
+                partialMain = if ($partialMerged["Main"].Contains($devId)) { "Yes" } else { "No" }
+                partialSit = if ($null -ne $mainId -and $partialMerged["SIT"].Contains([int]$mainId)) { "Yes" } else { "No" }
             })
         }
     }
@@ -275,6 +348,8 @@ foreach ($devId in $devIds) {
                 dev = [string]$devId
                 main = $path.main
                 sit = $path.sit
+                partialMain = $path.partialMain
+                partialSit = $path.partialSit
                 comment = [string]$changesetComments[[int]$devId]
             }
             $rows.Add(@{ values = $values; issues = @{} })
@@ -284,13 +359,13 @@ foreach ($devId in $devIds) {
 
 $labels = [ordered]@{
     adoId = "ADO ID"; type = "Work Item Type"; title = "Title"; areaPath = "Area Path"; state = "State"; buildStatus = "Build Status"
-        fdsId = "FDS ID"; rootCause = "Root Cause"; created = "Created Date"; closed = "Closed Date"; dev = "Dev"; main = "Main"; sit = "SIT"; comment = "Dev Check-in Comment"
+        fdsId = "FDS ID"; rootCause = "Root Cause"; created = "Created Date"; closed = "Closed Date"; dev = "Dev"; main = "Main"; sit = "SIT"; partialMain = "Partially Merged to Main"; partialSit = "Partially Merged to SIT"; comment = "Dev Check-in Comment"
 }
 $columns = foreach ($key in $labels.Keys) { @{ key = $key; label = $labels[$key]; format = $(if ($key -in "created", "closed") { "date" } else { "text" }) } }
 $top = @(
     foreach ($key in "adoId", "type", "title", "areaPath", "state", "buildStatus", "fdsId", "rootCause", "created", "closed") { @{ label = $labels[$key]; rowSpan = 2; colSpan = 1 } }
     @{ label = "Changeset"; rowSpan = 1; colSpan = 3 }
-    @{ label = $labels["comment"]; rowSpan = 2; colSpan = 1 }
+    foreach ($key in "partialMain", "partialSit", "comment") { @{ label = $labels[$key]; rowSpan = 2; colSpan = 1 } }
 )
 $bottom = @(foreach ($key in "dev", "main", "sit") { @{ label = $labels[$key]; rowSpan = 1; colSpan = 1 } })
 $sheet = @{

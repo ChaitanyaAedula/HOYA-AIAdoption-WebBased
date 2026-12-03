@@ -118,9 +118,9 @@ const deploymentQuickFilter = {
   label: "Deployment",
   options: [
     { id: SHOW_ALL, label: "Show all", test: () => true },
-    { id: "pending-main", label: "Pending for FUT deployment", test: (values) => values.main === "Not deployed" },
+    { id: "pending-main", label: "Pending for FUT deployment", test: (values) => values.main === "Not deployed" || values.partialMain === "Yes" },
     // Bugs count as pending for SIT only once Done or Ready for SIT deployment; PBIs and other types in any state.
-    { id: "pending-sit", label: "Pending for SIT deployment", test: (values) => values.sit === "Not deployed" && (values.type !== "Bug" || values.state === "Done" || String(values.state ?? "").trim().toLowerCase() === "ready for sit deployment") },
+    { id: "pending-sit", label: "Pending for SIT deployment", test: (values) => (values.sit === "Not deployed" || values.partialSit === "Yes") && (values.type !== "Bug" || values.state === "Done" || String(values.state ?? "").trim().toLowerCase() === "ready for sit deployment") },
   ],
 } satisfies StatusViewProps["quickFilter"];
 
@@ -133,7 +133,7 @@ export function DeploymentStatus() {
     <StatusView
       title="Deployment Status [Automation]"
       initialSheetId="deployment"
-      initialFilters={{ deployment: { type: [JSON.stringify("Bug")] } }}
+      initialFilters={{ deployment: { type: [JSON.stringify("Bug")], state: [JSON.stringify("Done"), JSON.stringify("Ready For SIT Deployment")] } }}
       load={api.deploymentStatus}
       startRefresh={api.refreshDeploymentStatus}
       quickFilter={deploymentQuickFilter}
@@ -144,7 +144,7 @@ export function DeploymentStatus() {
 function StatusView({ title, initialSheetId, load: loadReport, startRefresh, quickFilter, initialFilters }: StatusViewProps) {
   const [data, setData] = useState<StatusResponse>({ report: null, run: null });
   const [activeId, setActiveId] = useState(initialSheetId);
-  const [quickSelected, setQuickSelected] = useState("");
+  const [quickSelected, setQuickSelected] = useState("pending-sit");
   const [filters, setFilters] = useState<Record<string, Record<string, ValueFilter>>>(initialFilters ?? {});
   const [textFilters, setTextFilters] = useState<Record<string, Record<string, TextFilter>>>({});
   const [filterColumns, setFilterColumns] = useState<Record<string, string>>({});
@@ -451,11 +451,21 @@ function StatusView({ title, initialSheetId, load: loadReport, startRefresh, qui
                 {Object.entries(activeFilters).map(([key, value]) => {
                   const column = sheet.columns.find((item) => item.key === key);
                   return column && (
-                    <button className="btn btn-ghost btn-sm" key={key} onClick={() => setFilter(key, undefined)} title="Remove filter">
-                      {column.filterLabel ?? column.label}: {value === "all" ? "All values" : value.length === 1
-                        ? displayValue(JSON.parse(value[0]) as string | number | null, column) || "(Blank)"
-                        : `${value.length} selected`} &times;
-                    </button>
+                    <span className="status-filter-chip" key={key}>
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        title="Edit selected values"
+                        onClick={() => {
+                          setFilterColumns((previous) => ({ ...previous, [activeId]: key }));
+                          setTimeout(() => { if (valuesMenuRef.current) valuesMenuRef.current.open = true; }, 0);
+                        }}
+                      >
+                        {column.filterLabel ?? column.label}: {value === "all" ? "All values" : value.length === 1
+                          ? displayValue(JSON.parse(value[0]) as string | number | null, column) || "(Blank)"
+                          : `${value.length} selected`}
+                      </button>
+                      <button className="btn btn-ghost btn-sm" onClick={() => setFilter(key, undefined)} title="Remove filter" aria-label="Remove filter">&times;</button>
+                    </span>
                   );
                 })}
                 {Object.entries(activeTextFilters).map(([key, filter]) => {
