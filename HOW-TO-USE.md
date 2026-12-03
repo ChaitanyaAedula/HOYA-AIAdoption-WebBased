@@ -521,7 +521,7 @@ never combined. A Task is shown as its parent PBI or Bug. A missing Main or SIT 
 3. **Deployment** is a single-choice dropdown:
    - **Show all**: every row.
    - **Pending for FUT deployment**: rows with no Main changeset, whatever the Bug state.
-   - **Pending for SIT deployment**: rows with no SIT changeset; Bugs appear only when their State is **Done**, PBIs in any state.
+   - **Pending for SIT deployment**: rows with no SIT changeset; Bugs appear only when their State is **Done** or **Ready for SIT deployment**, PBIs in any state.
 4. The other filters work per field. Text columns offer text matches; **Created Date** and **Closed Date** offer date
    options (Less than, Greater than, Equal to, Between, Is empty, Last 7 days, This month and more, in Singapore time).
 5. **Hide filters** and **Expand worksheet** behave as in Daily Status.

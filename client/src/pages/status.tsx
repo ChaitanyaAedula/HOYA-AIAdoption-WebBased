@@ -116,8 +116,8 @@ const deploymentQuickFilter = {
   options: [
     { id: SHOW_ALL, label: "Show all", test: () => true },
     { id: "pending-main", label: "Pending for FUT deployment", test: (values) => values.main === "Not deployed" },
-    // Bugs count as pending for SIT only once Done; PBIs and other types in any state.
-    { id: "pending-sit", label: "Pending for SIT deployment", test: (values) => values.sit === "Not deployed" && (values.type !== "Bug" || values.state === "Done") },
+    // Bugs count as pending for SIT only once Done or Ready for SIT deployment; PBIs and other types in any state.
+    { id: "pending-sit", label: "Pending for SIT deployment", test: (values) => values.sit === "Not deployed" && (values.type !== "Bug" || values.state === "Done" || values.state.trim().toLowerCase() === "ready for sit deployment") },
   ],
 } satisfies StatusViewProps["quickFilter"];
 
