@@ -103,6 +103,16 @@
 .status-grid tbody tr:nth-child(even) td { background: #f0f6f1; }
 .status-grid .status-row-number { min-width: 44px; width: 44px; text-align: right; position: sticky; left: 0; background: #e9efeb; color: #42584a; z-index: 1; }
 .status-grid thead .status-row-number { background: #185b37; color: white; }
+.status-grid .status-col-hidden { display: none; }
+.status-columns-menu { position: relative; margin-left: auto; margin-right: 8px; }
+.status-columns-menu summary { cursor: pointer; font-size: 12px; white-space: nowrap; }
+.status-columns-menu .status-values-menu { left: auto; right: 0; width: 220px; }
+.status-grid .status-frozen { position: sticky; width: 120px; min-width: 120px; max-width: 120px; z-index: 1; }
+.status-grid .status-frozen-1 { left: 44px; }
+.status-grid .status-frozen-2 { left: 164px; border-right: 2px solid #8aa596; }
+.status-grid tbody td.status-frozen { background: #fff; }
+.status-grid tbody tr:nth-child(even) td.status-frozen { background: #f0f6f1; }
+.status-grid thead th.status-frozen { z-index: 3; }
 .status-grid td.status-cell--issue { background: #fff2cc; color: #795300; }
 .status-grid td.status-cell--delayed { background: #fce4e4; color: #9c2020; }
 .status-grid td.status-cell--on-track { background: #dff0e3; color: #216239; }

@@ -98,6 +98,9 @@ function matchesTextFilter(value: string, filter: TextFilter): boolean {
   }
 }
 
+// The first two data columns stay in view next to the row number while scrolling sideways.
+const frozenClass = (index: number) => (index < 2 ? `status-frozen status-frozen-${index + 1}` : undefined);
+
 type QuickOption = { id: string; label: string; test: (values: Record<string, string | number | null>) => boolean };
 type StatusViewProps = {
   title: string;
@@ -117,7 +120,7 @@ const deploymentQuickFilter = {
     { id: SHOW_ALL, label: "Show all", test: () => true },
     { id: "pending-main", label: "Pending for FUT deployment", test: (values) => values.main === "Not deployed" },
     // Bugs count as pending for SIT only once Done or Ready for SIT deployment; PBIs and other types in any state.
-    { id: "pending-sit", label: "Pending for SIT deployment", test: (values) => values.sit === "Not deployed" && (values.type !== "Bug" || values.state === "Done" || values.state.trim().toLowerCase() === "ready for sit deployment") },
+    { id: "pending-sit", label: "Pending for SIT deployment", test: (values) => values.sit === "Not deployed" && (values.type !== "Bug" || values.state === "Done" || String(values.state ?? "").trim().toLowerCase() === "ready for sit deployment") },
   ],
 } satisfies StatusViewProps["quickFilter"];
 
@@ -148,6 +151,7 @@ function StatusView({ title, initialSheetId, load: loadReport, startRefresh, qui
   const [searches, setSearches] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState(false);
   const [filtersHidden, setFiltersHidden] = useState(false);
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
@@ -155,6 +159,7 @@ function StatusView({ title, initialSheetId, load: loadReport, startRefresh, qui
   const loadingRef = useRef(false);
   const valuesMenuRef = useRef<HTMLDetailsElement>(null);
   const sheet = data.report?.sheets.find((item) => item.id === activeId);
+  const hiddenLabels = new Set((sheet?.columns ?? []).filter((column) => hiddenColumns.includes(column.key)).map((column) => column.label));
   const running = !!data.run && !data.run.endedAt;
   const activeFilters = filters[activeId] ?? {};
   const activeTextFilters = textFilters[activeId] ?? {};
@@ -468,10 +473,28 @@ function StatusView({ title, initialSheetId, load: loadReport, startRefresh, qui
             <div className="status-sheet-caption">
               <h2>{sheet.name}</h2>
               {hasFilter && <span>{visibleRows.length} rows</span>}
+              <details className="status-values-dropdown status-columns-menu">
+                <summary aria-label="Show or hide columns">
+                  Columns{hiddenColumns.length ? ` (${hiddenColumns.length} hidden)` : ""}
+                </summary>
+                <div className="status-values-menu" role="group" aria-label="Show or hide columns">
+                  {sheet.columns.map((column, columnIndex) => columnIndex < 2 ? null : (
+                    <label key={column.key} className="status-value-option">
+                      <input
+                        type="checkbox"
+                        checked={!hiddenColumns.includes(column.key)}
+                        onChange={() => setHiddenColumns((current) => current.includes(column.key) ? current.filter((key) => key !== column.key) : [...current, column.key])}
+                      />
+                      <span>{column.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </details>
               <button type="button" onClick={() => {
+                const shownColumns = sheet.columns.filter((column) => !hiddenColumns.includes(column.key));
                 const esc = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-                const head = sheet.columns.map((column) => `<th>${esc(column.label)}</th>`).join("");
-                const body = visibleRows.map((row) => `<tr>${sheet.columns.map((column) =>
+                const head = shownColumns.map((column) => `<th>${esc(column.label)}</th>`).join("");
+                const body = visibleRows.map((row) => `<tr>${shownColumns.map((column) =>
                   `<td>${esc(displayValue(row.values[column.key], column))}</td>`).join("")}</tr>`).join("");
                 const html = `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"></head><body><table border="1"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></body></html>`;
                 const url = URL.createObjectURL(new Blob(["\ufeff", html], { type: "application/vnd.ms-excel;charset=utf-8" }));
@@ -489,7 +512,7 @@ function StatusView({ title, initialSheetId, load: loadReport, startRefresh, qui
                     <tr key={index}>
                       {index === 0 && <th rowSpan={sheet.headerRows.length} scope="col" className="status-row-number">#</th>}
                       {row.cells.map((cell, cellIndex) => (
-                        <th key={cellIndex} rowSpan={cell.rowSpan} colSpan={cell.colSpan} scope={cell.colSpan > 1 ? "colgroup" : "col"}>
+                        <th key={cellIndex} rowSpan={cell.rowSpan} colSpan={cell.colSpan} scope={cell.colSpan > 1 ? "colgroup" : "col"} className={`${index === 0 ? frozenClass(cellIndex) ?? "" : ""} ${hiddenLabels.has(cell.label) ? "status-col-hidden" : ""}`.trim() || undefined}>
                           {cell.label}
                         </th>
                       ))}
@@ -497,7 +520,7 @@ function StatusView({ title, initialSheetId, load: loadReport, startRefresh, qui
                   )) : (
                     <tr>
                       <th scope="col" className="status-row-number">#</th>
-                      {sheet.columns.map((column) => <th key={column.key} scope="col">{column.label}</th>)}
+                      {sheet.columns.map((column, columnIndex) => <th key={column.key} scope="col" className={`${frozenClass(columnIndex) ?? ""} ${hiddenColumns.includes(column.key) ? "status-col-hidden" : ""}`.trim() || undefined}>{column.label}</th>)}
                     </tr>
                   )}
                 </thead>
@@ -505,12 +528,12 @@ function StatusView({ title, initialSheetId, load: loadReport, startRefresh, qui
                   {visibleRows.map((row, index) => (
                     <tr key={index}>
                       <th scope="row" className="status-row-number">{index + 1}</th>
-                      {sheet.columns.map((column) => {
+                      {sheet.columns.map((column, columnIndex) => {
                         const text = displayValue(row.values[column.key], column);
                         const issue = row.issues[column.key];
                         const tone = text === "Delayed" ? " status-cell--delayed" : text === "On Track" ? " status-cell--on-track" : "";
                         return (
-                          <td key={column.key} className={`${issue ? "status-cell--issue" : ""}${tone}`} title={issue ?? text} tabIndex={issue ? 0 : undefined}>
+                          <td key={column.key} className={`${issue ? "status-cell--issue" : ""}${tone} ${frozenClass(columnIndex) ?? ""} ${hiddenColumns.includes(column.key) ? "status-col-hidden" : ""}`.trim()} title={issue ?? text} tabIndex={issue ? 0 : undefined}>
                             {text || (issue ? "Needs data" : "")}
                           </td>
                         );

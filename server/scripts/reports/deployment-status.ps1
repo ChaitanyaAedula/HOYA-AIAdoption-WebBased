@@ -32,6 +32,8 @@ function Invoke-Ado {
     }
 }
 
+$changesetComments = @{}
+
 function Get-BranchChangesetIds {
     param([string]$Path)
     $ids = [System.Collections.Generic.List[int]]::new()
@@ -39,7 +41,7 @@ function Get-BranchChangesetIds {
     do {
         $uri = "$projectUrl/_apis/tfvc/changesets?searchCriteria.itemPath=$([uri]::EscapeDataString($Path))&`$top=$pageSize&`$skip=$skip&`$orderby=id%20asc&api-version=7.1"
         $page = @((Invoke-Ado $uri).value)
-        foreach ($item in $page) { $ids.Add([int]$item.changesetId) }
+        foreach ($item in $page) { $ids.Add([int]$item.changesetId); $script:changesetComments[[int]$item.changesetId] = [string]$item.comment }
         $skip += $page.Count
     } while ($page.Count -eq $pageSize)
     return , $ids.ToArray()
@@ -124,16 +126,29 @@ function Get-PathIndex {
 }
 
 # Returns a hashtable: source changeset id -> target changesets that merged it.
-# A source changeset counts as merged only when it changed an item that the target's merge source covers within its version range.
+# Like Visual Studio's changeset tracking, a merge links the latest source changeset inside each merged version range of an item, not every changeset the range spans.
 function Get-MergeMap {
     param([int[]]$TargetIds, [hashtable]$SourceIndex, [string]$SourcePath, [string]$Label)
     $map = @{}
     $sourceKeys = @($SourceIndex.Keys)
+    $firstTargetId = ($TargetIds | Measure-Object -Minimum).Minimum
     $index = 0
     foreach ($targetId in $TargetIds) {
         $index++
         if ($index % 25 -eq 0 -or $index -eq $TargetIds.Count) { Write-Host "Matching $Label merges ($index of $($TargetIds.Count))..." }
         $covered = [System.Collections.Generic.HashSet[int]]::new()
+        if ($targetId -eq $firstTargetId) {
+            # The branch's first changeset brings in everything up to the highest version it merged, so every source changeset in that span is linked to it.
+            $lowest = [int]::MaxValue; $highest = 0
+            foreach ($change in (Get-ChangesetChanges $targetId)) {
+                foreach ($source in $change.mergeSources) {
+                    if (-not $source -or -not ([string]$source.serverItem).StartsWith($SourcePath, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                    $lowest = [Math]::Min($lowest, [int]$source.versionFrom)
+                    $highest = [Math]::Max($highest, [int]$source.versionTo)
+                }
+            }
+            foreach ($key in $sourceKeys) { foreach ($sourceId in $SourceIndex[$key]) { if ($sourceId -ge $lowest -and $sourceId -le $highest) { [void]$covered.Add($sourceId) } } }
+        } else {
         foreach ($change in (Get-ChangesetChanges $targetId)) {
             foreach ($source in $change.mergeSources) {
                 if (-not $source -or -not ([string]$source.serverItem).StartsWith($SourcePath, [StringComparison]::OrdinalIgnoreCase)) { continue }
@@ -143,11 +158,14 @@ function Get-MergeMap {
                 $candidateKeys = @(if ($SourceIndex.ContainsKey($key)) { $key })
                 if ($change.isFolder) { $candidateKeys += @($sourceKeys | Where-Object { $_.StartsWith("$key/") }) }
                 foreach ($candidate in $candidateKeys) {
+                    $latest = $null
                     foreach ($sourceId in $SourceIndex[$candidate]) {
-                        if ($sourceId -ge $from -and $sourceId -le $to) { [void]$covered.Add($sourceId) }
+                        if ($sourceId -ge $from -and $sourceId -le $to -and ($null -eq $latest -or $sourceId -gt $latest)) { $latest = $sourceId }
                     }
+                    if ($null -ne $latest) { [void]$covered.Add($latest) }
                 }
             }
+        }
         }
         foreach ($sourceId in $covered) {
             if (-not $map.ContainsKey($sourceId)) { $map[$sourceId] = [System.Collections.Generic.List[int]]::new() }
@@ -156,7 +174,6 @@ function Get-MergeMap {
     }
     return $map
 }
-
 $workItemCache = @{}
 function Get-WorkItems {
     param([int[]]$Ids)
@@ -251,12 +268,14 @@ foreach ($devId in $devIds) {
                 areaPath = if ($f) { [string]$f.'System.AreaPath' } else { "" }
                 state = if ($f) { [string]$f.'System.State' } else { "" }
                 buildStatus = if ($f) { [string]$f.($fields.BuildStatus) } else { "" }
+                fdsId = if ($f) { [string]$f.($fields.FDSID) } else { "" }
                 rootCause = if ($f) { [string]$f.($fields.RootCause) } else { "" }
                 created = if ($f) { Format-Day $f.($fields.CreatedDate) } else { "" }
                 closed = if ($f) { Format-Day $f.($fields.ClosedDate) } else { "" }
                 dev = [string]$devId
                 main = $path.main
                 sit = $path.sit
+                comment = [string]$changesetComments[[int]$devId]
             }
             $rows.Add(@{ values = $values; issues = @{} })
         }
@@ -265,12 +284,13 @@ foreach ($devId in $devIds) {
 
 $labels = [ordered]@{
     adoId = "ADO ID"; type = "Work Item Type"; title = "Title"; areaPath = "Area Path"; state = "State"; buildStatus = "Build Status"
-    rootCause = "Root Cause"; created = "Created Date"; closed = "Closed Date"; dev = "Dev"; main = "Main"; sit = "SIT"
+        fdsId = "FDS ID"; rootCause = "Root Cause"; created = "Created Date"; closed = "Closed Date"; dev = "Dev"; main = "Main"; sit = "SIT"; comment = "Dev Check-in Comment"
 }
 $columns = foreach ($key in $labels.Keys) { @{ key = $key; label = $labels[$key]; format = $(if ($key -in "created", "closed") { "date" } else { "text" }) } }
 $top = @(
-    foreach ($key in "adoId", "type", "title", "areaPath", "state", "buildStatus", "rootCause", "created", "closed") { @{ label = $labels[$key]; rowSpan = 2; colSpan = 1 } }
+    foreach ($key in "adoId", "type", "title", "areaPath", "state", "buildStatus", "fdsId", "rootCause", "created", "closed") { @{ label = $labels[$key]; rowSpan = 2; colSpan = 1 } }
     @{ label = "Changeset"; rowSpan = 1; colSpan = 3 }
+    @{ label = $labels["comment"]; rowSpan = 2; colSpan = 1 }
 )
 $bottom = @(foreach ($key in "dev", "main", "sit") { @{ label = $labels[$key]; rowSpan = 1; colSpan = 1 } })
 $sheet = @{

@@ -12,6 +12,7 @@
 	Fields = @{
 		RootCause  = 'Microsoft.VSTS.CMMI.RootCause'
 		BuildStatus = 'Custom.BuildStatus_ADF'   # PBI only; blank for other work item types
+		FDSID      = 'Custom.FDSID_ADF'
 		CreatedDate = 'System.CreatedDate'
 		ClosedDate = 'Microsoft.VSTS.Common.ClosedDate'
 	}
