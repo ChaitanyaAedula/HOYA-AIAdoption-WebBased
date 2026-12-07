@@ -270,7 +270,7 @@ function Get-PartialMerged {
         $Map[$sourceId] = [System.Collections.Generic.List[int]]::new($targets)
         if ($unmerged -gt 0) { [void]$partial.Add($sourceId) }
     }
-    return $partial
+    return , $partial
 }
 $workItemCache = @{}
 function Get-WorkItems {
