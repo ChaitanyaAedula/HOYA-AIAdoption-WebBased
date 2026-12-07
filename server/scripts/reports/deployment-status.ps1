@@ -40,8 +40,11 @@ function Get-MergeCandidates {
     # Runs under Windows PowerShell 5.1 because the Visual Studio TFVC client is .NET Framework only.
     $clientScript = @'
 $ErrorActionPreference = "Stop"
+$clientPath = 'C:\Program Files\Microsoft Visual Studio\2022\Professional\Common7\IDE\CommonExtensions\Microsoft\TeamFoundation\Team Explorer'
+if (-not (Test-Path "$clientPath\Microsoft.TeamFoundation.VersionControl.Client.dll")) {
 $clientPath = Get-ChildItem 'C:\Program Files\Microsoft Visual Studio', 'C:\Program Files (x86)\Microsoft Visual Studio' -Recurse -Filter 'Microsoft.TeamFoundation.VersionControl.Client.dll' -ErrorAction SilentlyContinue |
     Select-Object -First 1 -ExpandProperty DirectoryName
+}
 if (-not $clientPath) { throw "Visual Studio Team Explorer client libraries were not found." }
 $json = [Reflection.Assembly]::LoadFrom("$clientPath\Newtonsoft.Json.dll")
 [AppDomain]::CurrentDomain.add_AssemblyResolve({ param($sender, $e) if ($e.Name -like 'Newtonsoft.Json*') { return $json } return $null })

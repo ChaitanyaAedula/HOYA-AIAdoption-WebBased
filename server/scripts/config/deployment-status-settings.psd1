@@ -5,7 +5,7 @@
 	Branches = @{
 		Dev  = '$/HSO Global ERP/Trunk/Dev'
 		Main = '$/HSO Global ERP/Trunk/Main'
-		SIT  = '$/HSO Global ERP/Trunk/SIT-T2'
+		SIT  = '$/HSO Global ERP/Trunk/SIT-T3'
 	}
 
 	# Work item fields (reference names).

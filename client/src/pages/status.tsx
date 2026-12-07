@@ -108,7 +108,7 @@ type StatusViewProps = {
   load: () => Promise<StatusResponse>;
   startRefresh: () => Promise<unknown>;
   // Single-select preset; choosing an option shows rows even without other filters.
-  quickFilter?: { label: string; options: QuickOption[] };
+  quickFilter?: { label: string; options: QuickOption[]; sitStateFilter?: string[] };
   // Value filters applied on open, keyed by sheet id then column key.
   initialFilters?: Record<string, Record<string, string[]>>;
 };
@@ -116,11 +116,13 @@ type StatusViewProps = {
 const SHOW_ALL = "show-all";
 const deploymentQuickFilter = {
   label: "Deployment",
+  // State values preset only while "Pending for SIT deployment" is selected.
+  sitStateFilter: [JSON.stringify("Done"), JSON.stringify("Ready For SIT Deployment")],
   options: [
     { id: SHOW_ALL, label: "Show all", test: () => true },
     { id: "pending-main", label: "Pending for FUT deployment", test: (values) => values.main === "Not deployed" || values.partialMain === "Yes" },
-    // Bugs count as pending for SIT only once Done or Ready for SIT deployment; PBIs and other types in any state.
-    { id: "pending-sit", label: "Pending for SIT deployment", test: (values) => (values.sit === "Not deployed" || values.partialSit === "Yes") && (values.type !== "Bug" || values.state === "Done" || String(values.state ?? "").trim().toLowerCase() === "ready for sit deployment") },
+    // Bug/state restrictions are preset as editable value filters (see initialFilters), not part of this rule.
+    { id: "pending-sit", label: "Pending for SIT deployment", test: (values) => values.sit === "Not deployed" || values.partialSit === "Yes" },
   ],
 } satisfies StatusViewProps["quickFilter"];
 
@@ -133,7 +135,7 @@ export function DeploymentStatus() {
     <StatusView
       title="Deployment Status [Automation]"
       initialSheetId="deployment"
-      initialFilters={{ deployment: { type: [JSON.stringify("Bug")], state: [JSON.stringify("Done"), JSON.stringify("Ready For SIT Deployment")] } }}
+      initialFilters={{ deployment: { type: [JSON.stringify("Bug")], state: deploymentQuickFilter.sitStateFilter } }}
       load={api.deploymentStatus}
       startRefresh={api.refreshDeploymentStatus}
       quickFilter={deploymentQuickFilter}
@@ -155,6 +157,8 @@ function StatusView({ title, initialSheetId, load: loadReport, startRefresh, qui
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
+  const [doneNotice, setDoneNotice] = useState("");
+  const wasRunning = useRef(false);
   const mounted = useRef(true);
   const loadingRef = useRef(false);
   const valuesMenuRef = useRef<HTMLDetailsElement>(null);
@@ -309,6 +313,15 @@ function StatusView({ title, initialSheetId, load: loadReport, startRefresh, qui
   }, [sheet, activeFilters, activeTextFilters, search, hasFilter, quickFilter, quickSelected]);
   const failed = !!data.run?.endedAt && data.run.exitCode !== 0;
 
+  useEffect(() => {
+    if (wasRunning.current && !running && data.run?.endedAt && data.run.exitCode === 0) {
+      const seconds = Math.max(0, Math.round((Date.parse(data.run.endedAt) - Date.parse(data.run.startedAt)) / 1000));
+      const took = seconds >= 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} sec` : `${seconds} sec`;
+      setDoneNotice(`Refresh completed at ${new Date(data.run.endedAt).toLocaleTimeString()} (took ${took}).`);
+    }
+    if (running) setDoneNotice("");
+    wasRunning.current = running;
+  }, [running, data.run]);
   return (
     <div className={`page status-page${expanded ? " status-page--expanded" : ""}`}>
       <div className="page-header">
@@ -337,6 +350,12 @@ function StatusView({ title, initialSheetId, load: loadReport, startRefresh, qui
         </div>
       </div>
       {error && <div className="alert alert--error" role="alert">{error}</div>}
+      {doneNotice && (
+        <div className="alert" role="status" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <span>{doneNotice}</span>
+          <button className="btn btn-ghost btn-sm" onClick={() => setDoneNotice("")} aria-label="Close message">&times;</button>
+        </div>
+      )}
       {failed && (
         <div className="alert alert--error" role="alert">
           Refresh failed or was stopped. {data.report ? "The previous data is unchanged." : "No data is available."}
@@ -349,7 +368,13 @@ function StatusView({ title, initialSheetId, load: loadReport, startRefresh, qui
             <div className="status-filter-fields">
               {quickFilter && (
                 <label>{quickFilter.label}
-                  <select value={quickSelected} onChange={(event) => setQuickSelected(event.target.value)}>
+                  <select value={quickSelected} onChange={(event) => {
+                    const id = event.target.value;
+                    setQuickSelected(id);
+                    if (quickFilter?.sitStateFilter) {
+                      setFilter("state", id === "pending-sit" ? quickFilter.sitStateFilter : undefined);
+                    }
+                  }}>
                     <option value="">Select...</option>
                     {quickFilter.options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
                   </select>
