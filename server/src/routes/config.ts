@@ -65,10 +65,21 @@ configRouter.get("/", (_req, res) => {
   for (const [key, value] of Object.entries(settings)) {
     if (!(key in config)) config[key] = value;
   }
+  if (process.env.LOCK_CONFIG === "true") {
+    // Hosted: never send secrets to the browser.
+    for (const k of Object.keys(config)) {
+      if (/KEY|SECRET|TOKEN|PASSWORD/i.test(k) && config[k]) config[k] = "********";
+    }
+  }
   res.json({ config, workspaceEnv: join(root, ".env") });
 });
 
 configRouter.post("/", (req, res) => {
+  // Hosted deployments set LOCK_CONFIG=true so users can't overwrite server credentials.
+  if (process.env.LOCK_CONFIG === "true") {
+    res.status(403).json({ error: "Configuration is locked on this deployment." });
+    return;
+  }
   try {
     const updates = (req.body ?? {}) as Record<string, string>;
     const patch: Record<string, string> = {};

@@ -1,0 +1,17 @@
+# Alternative to .github/workflows/deploy.yml for Azure DevOps.
+# Needs: service connection "azure-credits" (ARM) and variables ACR_NAME, WEBAPP_NAME.
+trigger: [main]
+pool: { vmImage: ubuntu-latest }
+steps:
+  - task: AzureCLI@2
+    displayName: Build image in ACR
+    inputs:
+      azureSubscription: azure-credits
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: az acr build --registry $(ACR_NAME) --image hoya-ai-adoption:$(Build.SourceVersion) .
+  - task: AzureWebAppContainer@1
+    inputs:
+      azureSubscription: azure-credits
+      appName: $(WEBAPP_NAME)
+      imageName: $(ACR_NAME).azurecr.io/hoya-ai-adoption:$(Build.SourceVersion)
