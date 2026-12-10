@@ -11,7 +11,7 @@ FROM node:20-slim
 WORKDIR /app
 ENV NODE_ENV=production PORT=8080 PROJECTS_ROOT=/data/projects LOCK_CONFIG=true
 COPY server/package*.json server/
-RUN npm --prefix server ci
+RUN npm --prefix server ci --include=dev
 COPY server server
 COPY --from=build /app/client/dist client/dist
 EXPOSE 8080
