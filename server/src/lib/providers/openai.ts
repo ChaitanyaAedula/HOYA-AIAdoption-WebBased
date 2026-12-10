@@ -19,10 +19,15 @@ export async function* callOpenAI(
     throw new Error("OpenAI not configured. Set OPENAI_API_KEY.");
   }
 
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+  // Any OpenAI-compatible endpoint works (e.g. GitHub Models: https://models.github.ai/inference).
+  const baseUrl = (penv("OPENAI_BASE_URL", settings) ?? "https://api.openai.com/v1").replace(/\/+$/, "");
+  // Optional fixed model id for endpoints whose ids differ from the UI list (e.g. "openai/gpt-4.1").
+  const effectiveModel = penv("OPENAI_FORCE_MODEL", settings) || model;
+
+  const res = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
-    body: JSON.stringify({ model, messages, max_tokens: maxTokens, stream: true }),
+    body: JSON.stringify({ model: effectiveModel, messages, max_tokens: maxTokens, stream: true }),
     signal: signal as any,
   });
 
