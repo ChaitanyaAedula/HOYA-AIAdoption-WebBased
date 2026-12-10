@@ -33,7 +33,8 @@ export async function* callAnthropic(
       "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify({
-      model,
+      // The UI lists models like "claude-sonnet-5.5"; the API id uses dashes ("claude-sonnet-5-5").
+      model: model.replace(/\./g, "-"),
       max_tokens: maxTokens,
       stream: true,
       ...(systemMsg ? { system: systemMsg } : {}),
