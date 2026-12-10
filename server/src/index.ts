@@ -3,6 +3,7 @@ import express from "express";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync, promises as fsp } from "node:fs";
+import { timingSafeEqual } from "node:crypto";
 
 import { logger } from "./lib/logger.js";
 import { projectsRoot } from "./lib/app-paths.js";
@@ -22,6 +23,27 @@ const PORT = Number(process.env.PORT ?? 8080);
 
 function main(): void {
   const app = express();
+
+  // Optional passcode gate for hosted deployments: set APP_PASSCODE to enable.
+  // Uses HTTP Basic auth (any username, the passcode as the password); the browser
+  // prompts once and then sends it with every request, including streaming ones.
+  const passcode = process.env.APP_PASSCODE;
+  if (passcode) {
+    const expected = Buffer.from(passcode);
+    app.use((req, res, next) => {
+      if (req.path === "/api/ping") return next(); // unauthenticated liveness probe
+      const header = req.headers.authorization ?? "";
+      if (header.startsWith("Basic ")) {
+        const decoded = Buffer.from(header.slice(6), "base64").toString("utf-8");
+        const given = Buffer.from(decoded.slice(decoded.indexOf(":") + 1));
+        if (given.length === expected.length && timingSafeEqual(given, expected)) return next();
+      }
+      res.set("WWW-Authenticate", 'Basic realm="HOYA-AI-Adoption", charset="UTF-8"');
+      res.status(401).send("Passcode required.");
+    });
+  }
+
+  app.get("/api/ping", (_req, res) => { res.json({ ok: true }); });
   app.use(cors());
   // Uploads arrive base64-encoded in JSON bodies.
   app.use(express.json({ limit: "25mb" }));
