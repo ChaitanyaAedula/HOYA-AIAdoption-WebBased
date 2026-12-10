@@ -8,6 +8,16 @@ import type { RunDescriptor } from "../lib/executor/llm-executor.js";
 
 export const reportsRouter = Router();
 
+// Report scripts need PowerShell 7, an interactive Azure sign-in and Azure DevOps access,
+// so they only work on a local install. Hosted deployments (LOCK_CONFIG=true) refuse them.
+reportsRouter.use((req, res, next) => {
+  if (process.env.LOCK_CONFIG === "true" && req.method !== "GET") {
+    res.status(501).json({ error: "Reports are only available in the local version of this app. They need PowerShell 7 and your Azure DevOps sign-in, which the hosted site does not have." });
+    return;
+  }
+  next();
+});
+
 // Drop the ADO PowerShell scripts here. They write their output to <app root>/output/reports.
 const SCRIPTS_DIR = join(APP_ROOT, "server", "scripts", "reports");
 const REPORTS_DIR = join(APP_ROOT, "output", "reports");
